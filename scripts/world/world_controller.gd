@@ -310,15 +310,30 @@ func _scatter_nature() -> void:
                 rng.randf_range(h_min, h_max), rng.randf_range(0.0, 360.0))
 
 func _spawn_initial_ants() -> void:
+    # M2 hook-up (12-12): the colony exists in the live game now — queen +
+    # granary at the nest, food sources out in the world — while the loose
+    # ants stay the player's starting hands. Every third ant is ordered to
+    # forage so the economy visibly runs.
+    simulation.add_colony(Vector3.ZERO, 300.0, 500.0)
+    var world_rng := RandomNumberGenerator.new()
+    world_rng.seed = seed + 3
+    for i in range(12):
+        var src := Vector3(world_rng.randf_range(-60, 60), 0.0,
+            world_rng.randf_range(-60, 60))
+        src.y = get_height_at(src)
+        simulation.add_food_source(src, world_rng.randf_range(40, 120), "seed")
+
     var species_list = [AntState.Species.FIRE, AntState.Species.CARPENTER, AntState.Species.LEAF_CUTTER, AntState.Species.ARMY]
     var caste_list = [AntState.Caste.WORKER, AntState.Caste.SOLDIER]
-    
+
     for i in range(initial_ant_count):
         var species = species_list[randi() % species_list.size()]
         var caste = caste_list[randi() % caste_list.size()]
         var pos = Vector3(randf_range(-20, 20), 0, randf_range(-20, 20))
         pos.y = get_height_at(pos)
         simulation.spawn_ant(species, caste, pos, 1)
+        if i % 3 == 0:
+            simulation.order_forage(i)
 
 func _on_ant_spawned(ant: AntState) -> void:
     var visual = ant_scene.instantiate()
