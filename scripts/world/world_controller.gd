@@ -40,6 +40,11 @@ var cutaway  # UndergroundView
 var cut_cam: CutawayCamera
 var cut_picker: StaticBody3D
 
+# Match flow (jam slice): title gate + victory/defeat referee overlay
+var game_over := false
+var title_shown := false
+var _result_panel: Panel
+
 func _initialize() -> void:
     # Get node references (set by bootstrap)
     if not terrain_mesh:
@@ -103,6 +108,7 @@ func _initialize() -> void:
         selection_ring.scale = Vector3.ONE * 2.0
         selection_ring.visible = false
     _setup_drag_band()
+    _setup_title()
 
 func _load_ant_scene() -> void:
     ant_scene = preload("res://scenes/ant.tscn")
@@ -381,6 +387,115 @@ func cutaway_surface_y(sim_x: float) -> float:
     # Sim x → grid column → the walkable surface top (visual height).
     return cutaway._cap_top_y(sim_x + CUTAWAY_X_OFF)
 
+## Title gate (jam slice): the whole tree pauses until the player clicks.
+func _setup_title() -> void:
+    var overlay := CanvasLayer.new()
+    overlay.name = "TitleOverlay"
+    overlay.layer = 20
+    add_child(overlay)
+    var panel := Panel.new()
+    var style := StyleBoxFlat.new()
+    style.bg_color = Color(0.07, 0.05, 0.04, 0.92)
+    style.border_color = Color(0.88, 0.45, 0.12)
+    style.set_border_width_all(2)
+    style.set_corner_radius_all(6)
+    style.set_content_margin_all(28)
+    panel.add_theme_stylebox_override("panel", style)
+    panel.anchor_left = 0.5
+    panel.anchor_right = 0.5
+    panel.anchor_top = 0.5
+    panel.anchor_bottom = 0.5
+    panel.offset_left = -260
+    panel.offset_right = 260
+    panel.offset_top = -140
+    panel.offset_bottom = 140
+    panel.mouse_filter = Control.MOUSE_FILTER_STOP
+    overlay.add_child(panel)
+    var vb := VBoxContainer.new()
+    vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+    vb.alignment = BoxContainer.ALIGNMENT_CENTER
+    panel.add_child(vb)
+    var title := Label.new()
+    title.text = "ANT WAR"
+    title.add_theme_font_size_override("font_size", 64)
+    title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    vb.add_child(title)
+    var sub := Label.new()
+    sub.text = "dig  ·  forage  ·  war"
+    sub.add_theme_font_size_override("font_size", 22)
+    sub.add_theme_color_override("font_color", Color(0.85, 0.65, 0.3))
+    sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    vb.add_child(sub)
+    var hint := Label.new()
+    hint.text = "grow the colony — annihilate FIRE HILL's rivals\nclick to take command"
+    hint.add_theme_font_size_override("font_size", 16)
+    hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    vb.add_child(hint)
+    title_shown = true
+    get_tree().paused = true
+    panel.connect("gui_input", func(e: InputEvent) -> void:
+        if e is InputEventMouseButton and e.pressed:
+            title_shown = false
+            get_tree().paused = false
+            overlay.queue_free())
+
+## Victory / defeat referee: polls the annihilation hook once a second.
+var _referee_t := 0.0
+func _check_match_result(delta: float) -> void:
+    if game_over:
+        return
+    _referee_t += delta
+    if _referee_t < 1.0:
+        return
+    _referee_t = 0.0
+    var AI := load("res://scripts/simulation/colony_ai.gd")
+    var winner: int = AI.check_annihilation(simulation)
+    if winner == -1:
+        return
+    game_over = true
+    var mine = simulation.colonies.values()[0]
+    var won: bool = winner == mine.colony_id
+    var overlay := CanvasLayer.new()
+    overlay.name = "ResultOverlay"
+    overlay.layer = 19
+    add_child(overlay)
+    _result_panel = Panel.new()
+    var style := StyleBoxFlat.new()
+    style.bg_color = Color(0.05, 0.04, 0.03, 0.9)
+    style.border_color = Color(0.9, 0.75, 0.2) if won \
+        else Color(0.7, 0.2, 0.12)
+    style.set_border_width_all(3)
+    style.set_corner_radius_all(8)
+    style.set_content_margin_all(36)
+    _result_panel.add_theme_stylebox_override("panel", style)
+    _result_panel.anchor_left = 0.5
+    _result_panel.anchor_right = 0.5
+    _result_panel.anchor_top = 0.4
+    _result_panel.anchor_bottom = 0.4
+    _result_panel.offset_left = -300
+    _result_panel.offset_right = 300
+    _result_panel.offset_top = -110
+    _result_panel.offset_bottom = 110
+    overlay.add_child(_result_panel)
+    var vb := VBoxContainer.new()
+    vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+    vb.alignment = BoxContainer.ALIGNMENT_CENTER
+    _result_panel.add_child(vb)
+    var big := Label.new()
+    big.text = "VICTORY" if won else "DEFEAT"
+    big.add_theme_font_size_override("font_size", 72)
+    big.add_theme_color_override("font_color",
+        Color(0.95, 0.8, 0.25) if won else Color(0.85, 0.3, 0.2))
+    big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    vb.add_child(big)
+    var sub := Label.new()
+    sub.text = ("the rival colony is annihilated — the mound is yours"
+        if won else
+        "FIRE HILL has fallen — queen, brood and workers all")
+    sub.add_theme_font_size_override("font_size", 18)
+    sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    vb.add_child(sub)
+
 func _spawn_initial_ants() -> void:
     # M2 hook-up (12-12): the colony exists in the live game now — queen +
     # granary at the nest, food sources out in the world — while the loose
@@ -457,6 +572,7 @@ func _process(delta: float) -> void:
                     # WORLD knowledge, so the projection snaps visuals onto it.
                     visual.position.y = get_height_at(ant.position)
     _update_selection_visual()
+    _check_match_result(delta)
 
 func _input(event: InputEvent) -> void:
     # Handle selection, box-select drag, orders, control groups
