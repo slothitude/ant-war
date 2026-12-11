@@ -1,0 +1,11 @@
+{
+  "name": "ant-war-procedural-ant",
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/ant.js"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  }
+}

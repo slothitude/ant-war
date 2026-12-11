@@ -1,0 +1,290 @@
+extends Node
+class_name AntSimulation
+signal ant_spawned(ant: AntState)
+signal ant_died(ant_id: int)
+signal ant_moved(ant_id: int, new_position: Vector3)
+signal ant_task_changed(ant_id: int, new_task: int)
+
+## Ant Simulation — Headless simulation kernel
+## Part of the SIMULATION system
+## Runs at fixed 20 Hz, independent of render frame rate
+
+@export var tick_rate: float = 20.0
+@export var max_ants: int = 10000
+@export var spatial_grid_cell_size: float = 2.0
+
+var ants: Dictionary = {}
+var next_id: int = 1
+var accumulated_time: float = 0.0
+var tick_count: int = 0
+var spatial_grid: Dictionary = {}
+var world_bounds: Rect2 = Rect2(-100, -100, 200, 200)
+var simulation_time: float = 0.0
+
+# Staggered thinking: only 1/N ants think per tick
+var think_stagger: int = 20
+var think_counter: int = 0
+
+func _ready() -> void:
+	# Pre-allocate for performance
+	pass
+
+func _physics_process(delta: float) -> void:
+	accumulated_time += delta
+	var tick_time = 1.0 / tick_rate
+	
+	while accumulated_time >= tick_time:
+		_simulation_tick(tick_time)
+		accumulated_time -= tick_time
+		tick_count += 1
+		simulation_time += tick_time
+
+func _simulation_tick(delta: float) -> void:
+	# Clear spatial grid
+	spatial_grid.clear()
+	
+	# Rebuild spatial grid
+	for ant in ants.values():
+		if ant.is_alive:
+			var cell = _world_to_grid(ant.position)
+			if not spatial_grid.has(cell):
+				spatial_grid[cell] = []
+			spatial_grid[cell].append(ant.id)
+	
+	# Update ants
+	think_counter = (think_counter + 1) % think_stagger
+	
+	for ant in ants.values():
+		if not ant.is_alive:
+			continue
+		
+		# Age
+		ant.age += delta
+		
+		# Stamina regeneration
+		ant.stamina = min(ant.stamina + delta * 10.0, ant.max_stamina)
+		
+		# Task execution
+		_execute_task(ant, delta)
+		
+		# Physics integration
+		_integrate_movement(ant, delta)
+		
+		# Clamp to world bounds
+		_clamp_to_bounds(ant)
+
+func _execute_task(ant: AntState, delta: float) -> void:
+	match ant.task:
+		AntState.Task.MOVE:
+			_task_move(ant, delta)
+		AntState.Task.FORAGE:
+			_task_forage(ant, delta)
+		AntState.Task.ATTACK:
+			_task_attack(ant, delta)
+		AntState.Task.DEFEND:
+			_task_defend(ant, delta)
+		AntState.Task.NURSE:
+			_task_nurse(ant, delta)
+		AntState.Task.BUILD:
+			_task_build(ant, delta)
+		AntState.Task.DIG:
+			_task_dig(ant, delta)
+		_:
+			# IDLE - no action
+			if ant.velocity.length() > 0.01:
+				ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+
+func _task_move(ant: AntState, delta: float) -> void:
+	if ant.target is Vector3:
+		var target_pos: Vector3 = ant.target
+		var to_target = target_pos - ant.position
+		to_target.y = 0
+		var dist = to_target.length()
+		
+		if dist < 0.1:
+			# Arrived
+			ant.velocity = Vector3.ZERO
+			ant.task = AntState.Task.IDLE
+			ant.behaviour_state = "idle"
+			ant.target = null
+			emit_signal("ant_task_changed", ant.id, int(AntState.Task.IDLE))
+		else:
+			# Seek with arrival
+			var desired_speed = ant.max_speed
+			if dist < 2.0:
+				desired_speed *= dist / 2.0  # Slow down on approach
+			
+			var desired_vel = to_target.normalized() * desired_speed
+			var steer = desired_vel - ant.velocity
+			steer = steer.limit_length(ant.acceleration * delta)
+			ant.velocity += steer
+			
+			# Face movement direction
+			if ant.velocity.length() > 0.01:
+				var target_rot = Quaternion(Vector3.UP, ant.velocity.angle_to(Vector3.FORWARD))
+				ant.rotation = ant.rotation.slerp(target_rot, 10.0 * delta)
+
+func _task_forage(ant: AntState, delta: float) -> void:
+	# Simplified: wander until finding food, then return
+	if ant.target is Vector3:
+		_task_move(ant, delta)
+	else:
+		# Random wander
+		if randf() < 0.02:
+			var wander_target = ant.position + Vector3(randf_range(-10, 10), 0, randf_range(-10, 10))
+			ant.target = wander_target
+			ant.task = AntState.Task.MOVE
+
+func _task_attack(ant: AntState, delta: float) -> void:
+	if ant.target is int:
+		var target_id: int = ant.target
+		if ants.has(target_id):
+			var target_ant = ants[target_id]
+			if target_ant.is_alive:
+				var dist = ant.position.distance_to(target_ant.position)
+				if dist <= ant.attack_range:
+					# Attack
+					target_ant.take_damage(ant.get_attack_damage() * delta * 2.0, ant.id)
+					ant.velocity = Vector3.ZERO
+				else:
+					# Move to target
+					ant.target = target_ant.position
+					_task_move(ant, delta)
+			else:
+				# Target dead
+				ant.task = AntState.Task.IDLE
+				ant.target = null
+		else:
+			# Target invalid
+			ant.task = AntState.Task.IDLE
+			ant.target = null
+
+func _task_defend(ant: AntState, delta: float) -> void:
+	if ant.target is Vector3:
+		var dist = ant.position.distance_to(ant.target)
+		if dist > 5.0:
+			ant.task = AntState.Task.MOVE
+		else:
+			# Patrol around defend point
+			if randf() < 0.01:
+				var patrol_point = ant.target + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
+				ant.target = patrol_point
+				ant.task = AntState.Task.MOVE
+
+func _task_nurse(ant: AntState, delta: float) -> void:
+	# Placeholder: tend to brood
+	if ant.target is Vector3:
+		_task_move(ant, delta)
+
+func _task_build(ant: AntState, delta: float) -> void:
+	# Placeholder: construction
+	if ant.target is Vector3:
+		_task_move(ant, delta)
+
+func _task_dig(ant: AntState, delta: float) -> void:
+	# Placeholder: digging tunnels
+	if ant.target is Vector3:
+		_task_move(ant, delta)
+
+func _integrate_movement(ant: AntState, delta: float) -> void:
+	if ant.velocity.length() > 0.001:
+		var old_pos = ant.position
+		ant.position += ant.velocity * delta
+		ant.position.y = 0.0  # Keep on ground plane
+		
+		if old_pos != ant.position:
+			emit_signal("ant_moved", ant.id, ant.position)
+
+func _clamp_to_bounds(ant: AntState) -> void:
+	ant.position.x = clamp(ant.position.x, world_bounds.position.x + 1.0, world_bounds.end.x - 1.0)
+	ant.position.z = clamp(ant.position.z, world_bounds.position.y + 1.0, world_bounds.end.y - 1.0)
+
+func _world_to_grid(pos: Vector3) -> Vector3i:
+	return Vector3i(
+		int(pos.x / spatial_grid_cell_size),
+		0,
+		int(pos.z / spatial_grid_cell_size)
+	)
+
+func get_nearby_ants(position: Vector3, radius: float) -> Array[AntState]:
+	var result: Array[AntState] = []
+	var center_cell = _world_to_grid(position)
+	var cell_radius = int(ceil(radius / spatial_grid_cell_size))
+	
+	for x in range(center_cell.x - cell_radius, center_cell.x + cell_radius + 1):
+		for z in range(center_cell.z - cell_radius, center_cell.z + cell_radius + 1):
+			var cell = Vector3i(x, 0, z)
+			if spatial_grid.has(cell):
+				for ant_id in spatial_grid[cell]:
+					if ants.has(ant_id):
+						var ant = ants[ant_id]
+						if ant.is_alive and ant.position.distance_to(position) <= radius:
+							result.append(ant)
+	return result
+
+func spawn_ant(species: int, caste: int, position: Vector3, colony_id: int = 0) -> AntState:
+	if ants.size() >= max_ants:
+		push_error("Max ants reached")
+		return null
+	
+	var ant = AntState.new(next_id, species, caste, position, colony_id)
+	ants[next_id] = ant
+	next_id += 1
+	
+	emit_signal("ant_spawned", ant)
+	return ant
+
+func kill_ant(ant_id: int) -> bool:
+	if ants.has(ant_id):
+		var ant = ants[ant_id]
+		if ant.is_alive:
+			ant.die()
+			emit_signal("ant_died", ant_id)
+			return true
+	return false
+
+func remove_ant(ant_id: int) -> bool:
+	if ants.has(ant_id):
+		ants.erase(ant_id)
+		return true
+	return false
+
+func order_move(ant_id: int, target: Vector3) -> bool:
+	if ants.has(ant_id):
+		var ant = ants[ant_id]
+		if ant.is_alive:
+			ant.set_task(AntState.Task.MOVE, target)
+			return true
+	return false
+
+func order_attack(attacker_id: int, target_id: int) -> bool:
+	if ants.has(attacker_id) and ants.has(target_id):
+		var ant = ants[attacker_id]
+		var target = ants[target_id]
+		if ant.is_alive and target.is_alive:
+			ant.set_task(AntState.Task.ATTACK, target_id)
+			return true
+	return false
+
+func get_ant(ant_id: int) -> AntState:
+	return ants.get(ant_id, null)
+
+func get_all_ants() -> Array[AntState]:
+	return ants.values()
+
+func get_living_ants() -> Array[AntState]:
+	var result: Array[AntState] = []
+	for ant in ants.values():
+		if ant.is_alive:
+			result.append(ant)
+	return result
+
+func get_ant_count() -> int:
+	return ants.size()
+
+func get_living_count() -> int:
+	var count = 0
+	for ant in ants.values():
+		if ant.is_alive:
+			count += 1
+	return count
