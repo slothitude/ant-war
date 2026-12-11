@@ -431,6 +431,24 @@ func _update_selection_visual() -> void:
         selection_ring.global_position = ant.position + Vector3(0, 0.06, 0)
     else:
         selection_ring.visible = false
+    _push_selection_to_hud()
+
+func _push_selection_to_hud() -> void:
+    # Decoupled UI feed: the HUD lives in the "game_hud" group (bootstrap
+    # wires it); absent HUD = silent no-op.
+    var hud = get_tree().get_first_node_in_group("game_hud")
+    if hud == null or not hud.has_method("set_selection"):
+        return
+    var ids: Array[int] = []
+    var details: Array[String] = []
+    for ant_id in selected_ants:
+        var ant = simulation.get_ant(ant_id)
+        if ant and ant.is_alive:
+            ids.append(ant_id)
+            details.append("%s %s" % [
+                AntState.Caste.keys()[ant.caste],
+                AntState.Species.keys()[ant.species]])
+    hud.set_selection(ids, details)
 
 func get_height_at(world_pos: Vector3) -> float:
     # GSCL fix 12-11: cell size was int/int = 0 → division by zero →
