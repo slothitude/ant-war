@@ -83,8 +83,25 @@ Queen lay rate: 1 egg / 8 s while food ≥ threshold and capacity available.
   **2.5D** — a side-view cross-section (SimAnt-style), not full 3D caves.
   Tunnels and chambers are carved into a soil-grid cutaway shown from the
   side; ants in tunnels render in **side profile** moving along tunnel
-  axes; vertical shafts connect to the surface. The surface game stays
-  full-3D top-down RTS.
+  axes; vertical shafts connect to the surface.
+
+### 3.1.1 THE 2.5D CUTOVER (OWNER DIRECTIVE 12-12, later same day — SUPERSEDES)
+
+**The WHOLE GAME is 2.5D.** One vertical cutaway slice: sky strip above, the
+surface line (gentle height function) with side-on props, soil below with
+carved tunnels — a graphic-novel diorama. Ants render side-profile everywhere
+(existing 3D rigs viewed from the side camera — no new models).
+
+- **Camera:** side-on; pans along x, zooms; no orbit.
+- **Sim reinterpretation (no rewrite):** the sim's (x, z) plane changes
+  meaning — z ≈ 0 = the surface line, z < 0 = underground depth, z > 0 =
+  atop surface props. Combat, economy, pheromone fields, AI: unchanged.
+- **One constraint:** `is_passable(x, depth)` — no ant enters a solid soil
+  cell; underground space must be dug (DigGrid is the authority).
+- **Replaces:** the top-down heightmap terrain + scatter presentation
+  (world_controller surface stage → cutaway stage builder).
+- **Map shape:** player colony at one end, enemy AI colony at the other;
+  raids cross the surface; nests spread downward.
 
 ### 3.2 SIMULATION
 - **Tick:** 20 Hz. Each tick: perception poll → FSM update → steering →
