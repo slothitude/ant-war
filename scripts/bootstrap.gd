@@ -202,6 +202,14 @@ func _initialize_systems() -> void:
 	var wc = get_node("WorldController")
 	if wc and wc.has_method("_initialize"):
 		wc.call("_initialize")
+	# RA2-style HUD (12-12): polls the sim each frame; selection updates ride
+	# the "game_hud" group so WorldController stays decoupled from the UI.
+	var hud := GameHud.new()
+	hud.name = "GameHud"
+	add_child(hud)
+	hud.add_to_group("game_hud")
+	if wc and wc.get("simulation"):
+		hud.setup(wc.get("simulation"))
 
 func _capture_and_quit(tag: String = "base") -> void:
 	await get_tree().create_timer(4.0).timeout
