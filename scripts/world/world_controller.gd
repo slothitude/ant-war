@@ -86,6 +86,7 @@ func _initialize() -> void:
         selection_ring.material_override = _create_selection_ring_material()
         selection_ring.scale = Vector3.ONE * 2.0
         selection_ring.visible = false
+    _setup_drag_band()
 
 func _load_ant_scene() -> void:
     ant_scene = preload("res://scenes/ant.tscn")
@@ -356,12 +357,48 @@ func _process(delta: float) -> void:
     _update_selection_visual()
 
 func _input(event: InputEvent) -> void:
-    # Handle selection and orders
+    # Handle selection, box-select drag, orders, control groups
     if event is InputEventMouseButton:
-        if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-            _handle_selection(event.position)
+        if event.button_index == MOUSE_BUTTON_LEFT:
+            if event.pressed:
+                _drag_active = true
+                _drag_start = event.position
+                _drag_end = event.position
+            elif _drag_active:
+                _drag_active = false
+                _drag_band.visible = false
+                _drag_end = event.position
+                if _drag_start.distance_to(_drag_end) < DRAG_THRESHOLD:
+                    _handle_selection(_drag_start)      # click
+                else:
+                    _handle_box_select(_drag_start, _drag_end)
         elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
             _handle_move_order(event.position)
+    elif event is InputEventMouseMotion and _drag_active:
+        _drag_end = event.position
+        var rect := Rect2(_drag_start, _drag_end - _drag_start).abs()
+        _drag_band.position = rect.position
+        _drag_band.size = rect.size
+        _drag_band.visible = true
+    elif event is InputEventKey and event.pressed and not event.echo:
+        _handle_control_group_key(event.keycode)
+
+func _handle_box_select(a: Vector2, b: Vector2) -> void:
+    # Every living ant whose screen projection falls in the drag rect.
+    if not rts_camera:
+        return
+    var rect := Rect2(a, b - a).abs()
+    selected_ants.clear()
+    for ant_id in simulation.ants:
+        var ant = simulation.ants[ant_id]
+        if not ant.is_alive:
+            continue
+        var world_pos: Vector3 = ant.position + Vector3(0, 0.4, 0)
+        if rts_camera.is_position_behind(world_pos):
+            continue
+        if rect.has_point(rts_camera.unproject_position(world_pos)):
+            selected_ants.append(ant_id)
+    _update_selection_visual()
 
 func _handle_selection(screen_pos: Vector2) -> void:
     if not rts_camera:
@@ -406,6 +443,49 @@ func _handle_move_order(screen_pos: Vector2) -> void:
             simulation.order_move(ant_id, target_pos)
 
 var selected_ants: Array[int] = []
+
+# RA2 selection (12-12): drag-box multi-select + control groups 1-4.
+var _drag_active := false
+var _drag_start := Vector2.ZERO
+var _drag_end := Vector2.ZERO
+var _drag_band: Panel
+var control_groups: Dictionary = {}   # slot 0-3 -> Array[int]
+const DRAG_THRESHOLD := 8.0
+
+func _setup_drag_band() -> void:
+    var overlay := CanvasLayer.new()
+    overlay.name = "DragOverlay"
+    add_child(overlay)
+    _drag_band = Panel.new()
+    var style := StyleBoxFlat.new()
+    style.bg_color = Color(1.0, 0.6, 0.2, 0.10)
+    style.border_color = Color(1.0, 0.72, 0.3, 0.9)
+    style.set_border_width_all(1)
+    _drag_band.add_theme_stylebox_override("panel", style)
+    _drag_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    _drag_band.visible = false
+    overlay.add_child(_drag_band)
+
+func _handle_control_group_key(keycode: int) -> void:
+    var slot := -1
+    match keycode:
+        KEY_1: slot = 0
+        KEY_2: slot = 1
+        KEY_3: slot = 2
+        KEY_4: slot = 3
+    if slot < 0:
+        return
+    if Input.is_key_pressed(KEY_CTRL):
+        control_groups[slot] = selected_ants.duplicate()
+    else:
+        var living: Array[int] = []
+        for ant_id in control_groups.get(slot, []):
+            var ant = simulation.get_ant(ant_id)
+            if ant and ant.is_alive:
+                living.append(ant_id)
+        if living.size() > 0:
+            selected_ants = living
+            _update_selection_visual()
 
 func _select_ant(ant_id: int) -> void:
     selected_ants = [ant_id]

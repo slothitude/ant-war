@@ -79,8 +79,12 @@ Queen lay rate: 1 egg / 8 s while food ≥ threshold and capacity available.
 - Water: hazard + boundary; ants avoid or drown (stamina drains while wet).
 - Weather: clear / rain (phermone diffusion ×2, speed ×0.8) / heat (stamina
   drain ×2, surface activity shifts to underground).
-- **Underground layer:** second heightmap, tunnels as navigable space; nest
-  chambers carved by DIG; tunnel network is the colony's true home.
+- **Underground layer (OWNER DIRECTIVE 12-12 — LOCKED):** the underground is
+  **2.5D** — a side-view cross-section (SimAnt-style), not full 3D caves.
+  Tunnels and chambers are carved into a soil-grid cutaway shown from the
+  side; ants in tunnels render in **side profile** moving along tunnel
+  axes; vertical shafts connect to the surface. The surface game stays
+  full-3D top-down RTS.
 
 ### 3.2 SIMULATION
 - **Tick:** 20 Hz. Each tick: perception poll → FSM update → steering →
