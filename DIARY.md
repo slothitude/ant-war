@@ -180,3 +180,19 @@ commits from subdirs without their own repo.
   release mirror) → %LOCALAPPDATA%/Godot/export_templates/.
 - Jam slice scope: colony economy (M2 green) + combat (lane running) + enemy
   AI colony + victory/defeat + title/end screen + Windows export.
+
+## 2026-12-12 (4) — THE 2.5D GAME IS ALIVE
+- **Tile pass green** (agent): cutaway earth = Zonee Work tiles via 7
+  MultiMeshes / 4 textures — olive cobble fill darkening with depth, black
+  cave voids, tinted-cobble bedrock (pack has no bedrock art — flagged),
+  tile05 lips framing tunnels (D/L/R are rotations of one TOP-edge sprite).
+  Two-tone locked: bright toon surface / moody pixel earth. Ink trimmed to
+  the cutaway frame (tiles carry their own edges). Tiles runtime-loaded
+  ONLY (gitignored, license forbids repos). Lip-on-open-cell bug fixed.
+- **First full 2.5D game screenshot**: sky / turf line / TWO nest complexes
+  (player col 20, enemy col 44) / cobble earth / ants on the line / HUD live
+  (42 adults, 13 foraging, 20 t/s). Zero script errors.
+- **Battery**: m1 17 · m1sel 18 · m2 84 · m2b_dig 73 · m3_combat 65 ·
+  m3b_ai 91 — PASS, 0 FAIL.
+- Jam board left: victory/defeat screen (check_annihilation referee), title
+  screen, Windows export (templates installed), itch page + AI disclosure.
