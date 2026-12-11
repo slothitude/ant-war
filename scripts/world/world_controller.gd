@@ -4,6 +4,15 @@ class_name WorldController
 ## World Controller — Terrain, lighting, environment management
 ## Part of the WORLD system
 ## Coordinates simulation and presentation
+##
+## 12-12: 2.5D CUTOVER (owner directive, design §3.1.1) — when CUTAWAY is
+## true the world IS the cutaway: DigGrid + UndergroundView stage, side-on
+## CutawayCamera, sim plane reinterpreted (sim z≈0 = the surface line).
+## The old top-down path stays reachable by flipping the flag.
+
+const CUTAWAY := true
+const CUTAWAY_VIEW_Z := 1.2      # ants float just in front of the soil faces
+const CUTAWAY_X_OFF := 32.0      # sim x∈[-32,32] maps to grid x∈[0,64]
 
 @export var terrain_size: Vector2i = Vector2i(200, 200)
 @export var terrain_resolution: int = 512
@@ -24,6 +33,12 @@ var noise: FastNoiseLite
 var ant_visuals: Dictionary = {}
 var ant_scene: PackedScene
 var selection_ring: MeshInstance3D
+
+# Cutaway mode (2.5D)
+var dig_grid  # DigGrid — untyped like UndergroundView (class cache ordering)
+var cutaway  # UndergroundView
+var cut_cam: CutawayCamera
+var cut_picker: StaticBody3D
 
 func _initialize() -> void:
     # Get node references (set by bootstrap)
@@ -61,7 +76,16 @@ func _initialize() -> void:
     noise.fractal_lacunarity = 2.0
     noise.fractal_gain = 0.5
     
-    _generate_terrain()
+    if CUTAWAY:
+        _setup_cutaway()
+    else:
+        _generate_terrain()
+        _scatter_nature()
+        var fauna := FaunaField.new()
+        fauna.name = "Fauna"
+        add_child(fauna)
+        fauna.setup(func(x: float, z: float) -> float:
+            return get_height_at(Vector3(x, 0.0, z)), seed + 7)
     _setup_lighting()
     _setup_environment()
     _load_ant_scene()
@@ -70,14 +94,6 @@ func _initialize() -> void:
     _connect_signals()
     _spawn_initial_ants()
     _setup_camera_bounds()
-    _scatter_nature()
-    # Fauna: static creature props from the EverythingLibrary FBX (toon +
-    # outline via NatureLoader), riding the same terrain height function.
-    var fauna := FaunaField.new()
-    fauna.name = "Fauna"
-    add_child(fauna)
-    fauna.setup(func(x: float, z: float) -> float:
-        return get_height_at(Vector3(x, 0.0, z)), seed + 7)
 
     # SelectionRing is a Bootstrap sibling (GSCL fix 12-11: "../" — it is
     # not a child of WorldController, the old lookup never found it)
@@ -309,18 +325,68 @@ func _scatter_nature() -> void:
             NatureLoader.spawn(nature_root, path, pos,
                 rng.randf_range(h_min, h_max), rng.randf_range(0.0, 360.0))
 
+func _setup_cutaway() -> void:
+    # The world IS the cutaway (§3.1.1). DigGrid is the soil authority;
+    # UndergroundView renders it; the RTS orbit rig is retired for the
+    # side-on CutawayCamera. A picking box stands in for terrain rays.
+    var DigGridScript := load("res://scripts/simulation/dig_grid.gd")
+    var UndergroundViewScript := load(
+        "res://scripts/presentation/underground_view.gd")
+    dig_grid = DigGridScript.new()
+
+    # Player nest: entrance shaft near the left third + brood/granary
+    # chambers, per the design (colony spreads downward).
+    var nest_col := 20
+    dig_grid.dig_line(nest_col, 0, nest_col, 4)
+    dig_grid.chamber(nest_col - 5, 4, 8, 3)    # granary hall
+    dig_grid.chamber(nest_col + 2, 6, 6, 3)    # brood chambers
+    dig_grid.dig_line(nest_col + 5, 4, nest_col + 12, 4)
+    dig_grid.chamber(nest_col + 12, 3, 5, 3)   # deep nursery
+
+    cutaway = UndergroundViewScript.new()
+    cutaway.name = "Cutaway"
+    add_child(cutaway)
+    cutaway.setup(dig_grid)
+
+    # Picking box: rays from the side camera hit this instead of terrain.
+    cut_picker = StaticBody3D.new()
+    cut_picker.name = "CutPicker"
+    var shape := CollisionShape3D.new()
+    var box := BoxShape3D.new()
+    box.size = Vector3(64.0, 38.0, 2.0)
+    shape.shape = box
+    cut_picker.add_child(shape)
+    cut_picker.position = Vector3(32.0, -15.0, 0.0)
+    add_child(cut_picker)
+
+    # Retire the orbit rig; the side-on ortho camera takes the viewport.
+    if rts_camera:
+        rts_camera.process_mode = Node.PROCESS_MODE_DISABLED
+        var pivot := rts_camera.get_parent()
+        if pivot and pivot != self:
+            pivot.process_mode = Node.PROCESS_MODE_DISABLED
+    cut_cam = CutawayCamera.new()
+    cut_cam.name = "CutawayCamera"
+    add_child(cut_cam)
+    cut_cam.make_current()
+
+func cutaway_surface_y(sim_x: float) -> float:
+    # Sim x → grid column → the walkable surface top (visual height).
+    return cutaway._cap_top_y(sim_x + CUTAWAY_X_OFF)
+
 func _spawn_initial_ants() -> void:
     # M2 hook-up (12-12): the colony exists in the live game now — queen +
     # granary at the nest, food sources out in the world — while the loose
     # ants stay the player's starting hands. Every third ant is ordered to
     # forage so the economy visibly runs.
-    simulation.add_colony(Vector3.ZERO, 300.0, 500.0)
+    simulation.add_colony(Vector3(-CUTAWAY_X_OFF + 20.0, 0.0, 0.0),
+        300.0, 500.0)
     var world_rng := RandomNumberGenerator.new()
     world_rng.seed = seed + 3
     for i in range(12):
-        var src := Vector3(world_rng.randf_range(-60, 60), 0.0,
-            world_rng.randf_range(-60, 60))
-        src.y = get_height_at(src)
+        # Food along the surface line, sim plane z≈0 (the cutaway reading).
+        var src := Vector3(world_rng.randf_range(-28.0, 28.0), 0.0,
+            world_rng.randf_range(-1.0, 1.0))
         simulation.add_food_source(src, world_rng.randf_range(40, 120), "seed")
 
     var species_list = [AntState.Species.FIRE, AntState.Species.CARPENTER, AntState.Species.LEAF_CUTTER, AntState.Species.ARMY]
@@ -329,8 +395,7 @@ func _spawn_initial_ants() -> void:
     for i in range(initial_ant_count):
         var species = species_list[randi() % species_list.size()]
         var caste = caste_list[randi() % caste_list.size()]
-        var pos = Vector3(randf_range(-20, 20), 0, randf_range(-20, 20))
-        pos.y = get_height_at(pos)
+        var pos = Vector3(randf_range(-26.0, 26.0), 0, randf_range(-1.5, 1.5))
         simulation.spawn_ant(species, caste, pos, 1)
         if i % 3 == 0:
             simulation.order_forage(i)
@@ -366,9 +431,19 @@ func _process(delta: float) -> void:
             var visual = ant_visuals[ant_id]
             if visual and visual.has_method("update_from_simulation"):
                 visual.update_from_simulation(ant, delta)
-                # The sim is a flat y=0 world (it clamps y); terrain height is
-                # WORLD knowledge, so the projection snaps visuals onto it.
-                visual.position.y = get_height_at(ant.position)
+                if CUTAWAY:
+                    # 2.5D projection: sim (x, z≈0) → cutaway plane. x maps
+                    # to grid coords; y rides the stepped surface line.
+                    # (z<0 tunnel ants map to -z depth once DIG orders exist.)
+                    var vx: float = ant.position.x + CUTAWAY_X_OFF
+                    var vy: float = cutaway_surface_y(ant.position.x)
+                    if ant.position.z < -0.2:
+                        vy = -ant.position.z   # underground depth
+                    visual.position = Vector3(vx, vy, CUTAWAY_VIEW_Z)
+                else:
+                    # The sim is a flat y=0 world (it clamps y); terrain height is
+                    # WORLD knowledge, so the projection snaps visuals onto it.
+                    visual.position.y = get_height_at(ant.position)
     _update_selection_visual()
 
 func _input(event: InputEvent) -> void:
@@ -416,12 +491,13 @@ func _handle_box_select(a: Vector2, b: Vector2) -> void:
     _update_selection_visual()
 
 func _handle_selection(screen_pos: Vector2) -> void:
-    if not rts_camera:
+    var cam := get_viewport().get_camera_3d()
+    if cam == null:
         return
-    var from = rts_camera.project_ray_origin(screen_pos)
-    var to = from + rts_camera.project_ray_normal(screen_pos) * 1000.0
+    var from = cam.project_ray_origin(screen_pos)
+    var to = from + cam.project_ray_normal(screen_pos) * 1000.0
 
-    var space_state = rts_camera.get_world_3d().direct_space_state
+    var space_state = cam.get_world_3d().direct_space_state
     var query = PhysicsRayQueryParameters3D.create(from, to)
     query.collision_mask = 1  # Ground layer
     # GSCL fix 12-11: the ground IS layer 1 — excluding it meant the ray hit
@@ -431,28 +507,41 @@ func _handle_selection(screen_pos: Vector2) -> void:
     if not result:
         _deselect_all()
         return
+    # Cutaway: the ray hits the picking box in view coords; the pick test
+    # needs sim coords (x shifted back, z≈0 plane).
+    var pick_pos: Vector3 = result.position
+    if CUTAWAY:
+        pick_pos = Vector3(pick_pos.x - CUTAWAY_X_OFF, 0.0,
+            pick_pos.z)
     # The pick lives in the simulation kernel (testable headless): nearest
     # living ant within pick radius of the ground hit.
-    var ant_id = simulation.pick_ant_at(result.position, 1.5)
+    var ant_id = simulation.pick_ant_at(pick_pos, 1.5)
     if ant_id != -1:
         _select_ant(ant_id)
     else:
         _deselect_all()
 
 func _handle_move_order(screen_pos: Vector2) -> void:
-    if not rts_camera or selected_ants.is_empty():
+    if selected_ants.is_empty():
         return
-    var from = rts_camera.project_ray_origin(screen_pos)
-    var to = from + rts_camera.project_ray_normal(screen_pos) * 1000.0
+    var cam := get_viewport().get_camera_3d()
+    if cam == null:
+        return
+    var from = cam.project_ray_origin(screen_pos)
+    var to = from + cam.project_ray_normal(screen_pos) * 1000.0
 
-    var space_state = rts_camera.get_world_3d().direct_space_state
+    var space_state = cam.get_world_3d().direct_space_state
     var query = PhysicsRayQueryParameters3D.create(from, to)
     query.collision_mask = 1
 
     var result = space_state.intersect_ray(query)
     if result:
         var target_pos: Vector3 = result.position
-        target_pos.y = 0.0
+        if CUTAWAY:
+            # Click point on the cutaway → sim plane coords (surface).
+            target_pos = Vector3(target_pos.x - CUTAWAY_X_OFF, 0.0, 0.0)
+        else:
+            target_pos.y = 0.0
         # Order every selected ant: one simulation order_move per ant
         for ant_id in _get_selected_ants():
             simulation.order_move(ant_id, target_pos)
