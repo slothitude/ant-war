@@ -70,6 +70,14 @@ func _initialize() -> void:
     _connect_signals()
     _spawn_initial_ants()
     _setup_camera_bounds()
+    _scatter_nature()
+    # Fauna: static creature props from the EverythingLibrary FBX (toon +
+    # outline via NatureLoader), riding the same terrain height function.
+    var fauna := FaunaField.new()
+    fauna.name = "Fauna"
+    add_child(fauna)
+    fauna.setup(func(x: float, z: float) -> float:
+        return get_height_at(Vector3(x, 0.0, z)), seed + 7)
 
     # SelectionRing is a Bootstrap sibling (GSCL fix 12-11: "../" — it is
     # not a child of WorldController, the old lookup never found it)
@@ -129,47 +137,43 @@ func _generate_terrain() -> void:
             heightmap[z * terrain_resolution + x] = h
             
             vertices.append(Vector3(wx, h, wz))
-            uvs.append(Vector2(x / terrain_resolution, z / terrain_resolution))
+            # 12-12 fix: int/int division collapsed every UV to (0,0) — the
+            # whole terrain sampled ONE soil texel (a dark blotch) and went
+            # near-black. Force float division.
+            uvs.append(Vector2(float(x) / terrain_resolution, float(z) / terrain_resolution))
     
-    # Calculate normals
+    # Calculate normals — 12-12 fix: the old loop crossed edge vectors WITH
+    # axis vectors, producing horizontal normals → NdotL ≈ 0 → the whole
+    # terrain rode shadow_tint (near-black). Proper heightfield normals:
+    # central differences on the heightmap, Y weighted by cell size.
     normals.resize(vertices.size())
     for z in range(terrain_resolution):
         for x in range(terrain_resolution):
             var idx = z * terrain_resolution + x
-            var n = Vector3(0, 1, 0)
-            var count = 0
-            
-            if x > 0:
-                n += (vertices[idx] - vertices[idx - 1]).cross(Vector3(0, 1, 0)).normalized()
-                count += 1
-            if x < terrain_resolution - 1:
-                n += Vector3(0, 1, 0).cross(vertices[idx + 1] - vertices[idx]).normalized()
-                count += 1
-            if z > 0:
-                n += (vertices[idx] - vertices[idx - terrain_resolution]).cross(Vector3(1, 0, 0)).normalized()
-                count += 1
-            if z < terrain_resolution - 1:
-                n += Vector3(1, 0, 0).cross(vertices[idx + terrain_resolution] - vertices[idx]).normalized()
-                count += 1
-            
-            if count > 0:
-                normals[idx] = (n / count).normalized()
+            var xl = heightmap[z * terrain_resolution + max(x - 1, 0)]
+            var xr = heightmap[z * terrain_resolution + min(x + 1, terrain_resolution - 1)]
+            var zu = heightmap[max(z - 1, 0) * terrain_resolution + x]
+            var zd = heightmap[min(z + 1, terrain_resolution - 1) * terrain_resolution + x]
+            normals[idx] = Vector3(xl - xr, 2.0 * cell_x, zu - zd).normalized()
     
-    # Generate indices (triangles)
+    # Generate indices (triangles) — 12-12 fix: Godot front faces are
+    # CLOCKWISE; the old a,c,b winding made every triangle back-facing and
+    # the whole terrain was silently backface-culled (we saw the sky's
+    # ground half and read it as "black terrain").
     for gz in range(terrain_resolution - 1):
         for gx in range(terrain_resolution - 1):
             var a = gz * terrain_resolution + gx
             var b = gz * terrain_resolution + gx + 1
             var c = (gz + 1) * terrain_resolution + gx
             var d = (gz + 1) * terrain_resolution + gx + 1
-            
+
             indices.append(a)
-            indices.append(c)
-            indices.append(b)
-            
             indices.append(b)
             indices.append(c)
+
+            indices.append(b)
             indices.append(d)
+            indices.append(c)
     
     # Use RenderingServer constants for ArrayMesh
     # Use integer constants for ArrayMesh (RenderingServer constants not always exposed)
@@ -188,8 +192,12 @@ func _generate_terrain() -> void:
     arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(normals)
     arrays[Mesh.ARRAY_INDEX] = PackedInt32Array(indices)
     arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-    
+
     terrain_mesh.mesh = arr_mesh
+    print("[terrain] surfaces=", arr_mesh.get_surface_count(),
+        " aabb=", arr_mesh.get_aabb(),
+        " verts=", vertices.size(), " tris=", indices.size() / 3,
+        " vis=", terrain_mesh.is_visible_in_tree())
     
     # Apply toon terrain material
     terrain_mesh.material_override = _create_terrain_toon_material()
@@ -237,17 +245,68 @@ func _setup_environment() -> void:
     env.sky = sky
     env.background_energy_multiplier = 1.2
     
-    # Fog for depth
-    env.fog_enabled = true
-    env.fog_mode = 1  # GSCL fix: FOG_MODE_DEPTH (begin/end distances)
-    env.fog_depth_begin = 50.0
-    env.fog_depth_end = 200.0
-    env.fog_light_color = Color(0.3, 0.35, 0.4)  # GSCL fix: depth fog uses fog_light_color
+    # Fog: XIII look wants crisp ink lines — fog off (was 50-200m depth fog
+    # that turned the whole battlefield into grey mush from game camera).
+    env.fog_enabled = false
     
     # Ambient occlusion — SSAO removed from Environment in Godot 4.7
     # (screen-space effects now live in the renderer settings); skipped.
     
     environment.environment = env
+
+func _scatter_nature() -> void:
+    # XIII pass 12-12: real forest-floor dressing via NatureLoader (runtime
+    # GLTF, toon + ink outlines applied per template). Sizes are heights in
+    # metres; keep-out clears the colony's centre staging ground.
+    const MK := NatureLoader.MEGAKIT
+    const KK := NatureLoader.KAYKIT
+    var nature_root := Node3D.new()
+    nature_root.name = "Nature"
+    add_child(nature_root)
+    var rng := RandomNumberGenerator.new()
+    rng.seed = seed
+    # (palette, count, h_min, h_max, keep_out_radius)
+    var plan := [
+        [[MK + "CommonTree_2.gltf", MK + "CommonTree_3.gltf",
+            MK + "CommonTree_5.gltf", KK + "Tree_1_A_Color1.gltf",
+            KK + "Tree_2_B_Color1.gltf"], 18, 18.0, 40.0, 22.0],
+        [[MK + "TwistedTree_3.gltf", MK + "TwistedTree_1.gltf"],
+            2, 45.0, 65.0, 38.0],
+        [[MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf"], 5, 22.0, 34.0, 26.0],
+        [[MK + "Bush_Common_Flowers.gltf", MK + "Bush_Common.gltf"],
+            26, 1.6, 3.4, 12.0],
+        [[KK + "Bush_1_A_Color1.gltf", KK + "Bush_2_C_Color1.gltf",
+            KK + "Bush_4_A_Color1.gltf"], 18, 0.9, 2.2, 10.0],
+        [[MK + "Grass_Common_Tall.gltf", MK + "Grass_Wispy_Tall.gltf"],
+            90, 1.4, 3.2, 0.0],
+        [[MK + "Fern_1.gltf"], 8, 2.0, 3.6, 14.0],
+        [[MK + "Mushroom_Common.gltf", MK + "Mushroom_Laetiporus.gltf"],
+            16, 0.5, 1.6, 6.0],
+        [[MK + "Rock_Medium_1.gltf", MK + "Rock_Medium_2.gltf",
+            MK + "Rock_Medium_3.gltf"], 12, 1.2, 3.6, 16.0],
+        [[KK + "Rock_3_A_Color1.gltf", KK + "Rock_3_B_Color1.gltf",
+            KK + "Rock_1_A_Color1.gltf"], 10, 0.8, 2.4, 12.0],
+        [[MK + "Pebble_Round_1.gltf", MK + "Pebble_Round_2.gltf",
+            MK + "Pebble_Round_3.gltf"], 44, 0.3, 0.9, 3.0],
+    ]
+    var half := terrain_size.x * 0.5 - 6.0
+    for entry in plan:
+        var pal: Array = entry[0]
+        var count: int = entry[1]
+        var h_min: float = entry[2]
+        var h_max: float = entry[3]
+        var keep_out: float = entry[4]
+        for i in range(count):
+            var path: String = pal[rng.randi_range(0, pal.size() - 1)]
+            var pos := Vector3.ZERO
+            for _try in range(20):
+                pos = Vector3(rng.randf_range(-half, half), 0.0,
+                    rng.randf_range(-half, half))
+                if pos.length() >= keep_out:
+                    break
+            pos.y = get_height_at(pos)
+            NatureLoader.spawn(nature_root, path, pos,
+                rng.randf_range(h_min, h_max), rng.randf_range(0.0, 360.0))
 
 func _spawn_initial_ants() -> void:
     var species_list = [AntState.Species.FIRE, AntState.Species.CARPENTER, AntState.Species.LEAF_CUTTER, AntState.Species.ARMY]
@@ -408,16 +467,22 @@ func is_position_valid(pos: Vector3) -> bool:
     return pos.x >= -terrain_size.x / 2.0 and pos.x <= terrain_size.x / 2.0 \
        and pos.z >= -terrain_size.y / 2.0 and pos.z <= terrain_size.y / 2.0
 
-func _create_terrain_toon_material() -> ShaderMaterial:
-    var mat = ShaderMaterial.new()
-    var shader = Shader.new()
-    shader.code = _get_terrain_toon_shader_source()
-    mat.shader = shader
-    mat.set_shader_parameter("light_bands", 4)
-    mat.set_shader_parameter("shadow_tint", Color(0.5, 0.45, 0.4))
-    mat.set_shader_parameter("highlight_tint", Color(1.15, 1.1, 1.0))
-    # Note: For full texture splatting, assign texture_soil, texture_leaf_litter, etc.
-    # For now, use uniform colors via fallback in shader
+func _create_terrain_toon_material() -> StandardMaterial3D:
+    # XIII pass 12-12: the custom splat shader fought us all day (broken
+    # normals, dead-end texture path) — the lab proved the simple path:
+    # StandardMaterial3D + the Blender-baked soil + DIFFUSE_TOON bands, and
+    # it receives REAL sun shadows (the unshaded splat never could).
+    var mat = StandardMaterial3D.new()
+    var soil := Image.load_from_file(ProjectSettings.globalize_path(
+        "res://assets/ground/ground_soil.png"))
+    if soil:
+        soil.generate_mipmaps()
+        mat.albedo_texture = ImageTexture.create_from_image(soil)
+    else:
+        mat.albedo_color = Color(0.45, 0.38, 0.28)
+    mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+    mat.roughness = 1.0
+    mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
     return mat
 
 func _get_terrain_toon_shader_source() -> String:
@@ -456,8 +521,6 @@ void vertex() {
 }
 
 void fragment() {
-    // GSCL fix 12-11: samplers are unassigned (texture splatting is a
-    // future pass) — the procedural height/slope splat is the shipping path.
     float slope = 1.0 - clamp(v_normal.y, 0.0, 1.0);
     float height_factor = clamp((v_world_y + 3.0) / 6.0, 0.0, 1.0);
     vec4 blend;
@@ -465,7 +528,11 @@ void fragment() {
     blend.g = smoothstep(0.1, 0.4, slope) * (1.0 - height_factor);
     blend.b = smoothstep(0.3, 0.7, height_factor) * (1.0 - slope);
     blend.a = smoothstep(0.5, 0.8, slope) * height_factor;
-    vec3 albedo = soil_color.rgb * blend.r + leaf_color.rgb * blend.g
+    // XIII pass 12-12: the flat-ground channel samples the baked soil
+    // texture 1:1 (UVs are 0..1 across the terrain); other channels keep
+    // their uniform colors.
+    vec3 soil_tex = texture(texture_soil, v_uv).rgb;
+    vec3 albedo = soil_tex * blend.r + leaf_color.rgb * blend.g
                 + moss_color.rgb * blend.b + rock_color.rgb * blend.a;
     
     float NdotL = max(dot(v_normal, v_light_dir), 0.0);

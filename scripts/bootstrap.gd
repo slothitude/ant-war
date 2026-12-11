@@ -59,6 +59,16 @@ func _ready() -> void:
 		_diag_variant_3()
 		print("[diag4] no environment + top-down camera + box")
 		_capture_and_quit("v4-combined")
+	elif "antwar-shot-5" in uargs:
+		# 12-12 suspect: Nature/Fauna occluding the terrain
+		var wc5 := get_node_or_null("WorldController")
+		if wc5:
+			for n in ["Nature", "Fauna"]:
+				var child: Node = wc5.get_node_or_null(n)
+				if child:
+					child.visible = false
+					print("[diag5] hidden: ", n)
+		_capture_and_quit("v5-nonature")
 
 
 func _diag_variant_1() -> void:

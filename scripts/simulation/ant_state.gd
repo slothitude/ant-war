@@ -30,6 +30,15 @@ enum Task {
 	DIG = 7
 }
 
+## Forage sub-states — a closed enum (house decision law: typed choices over
+## deterministically built candidates; sub-floor keeps the previous phase).
+enum ForagePhase {
+	SEEK_SOURCE = 0,   # candidates = known food sources, pick nearest
+	COLLECT = 1,       # take up to carry capacity from the source
+	RETURN = 2,        # carry home to the nest granary
+	DEPOSIT = 3,       # pour the load into the granary
+}
+
 var id: int = 0
 var species: Species = Species.FIRE
 var caste: Caste = Caste.WORKER
@@ -55,6 +64,14 @@ var carry_load: Variant = null  # Resource reference
 var carry_capacity: float = 1.0
 var last_damage_time: float = 0.0
 var colony_id: int = 0
+
+# Economy / forage fields (M2)
+var forage_phase: int = ForagePhase.SEEK_SOURCE
+var carry_food: float = 0.0          # food carried home (float, not carry_load resource)
+var food_source_id: int = -1         # the source this forager is working (closed-enum pick)
+var nest_position: Vector3 = Vector3.ZERO  # colony nest / granary door
+var paid_food: float = -1.0          # egg cost debited for this ant; -1 = not colony-spawned (founder)
+var from_brood: bool = false         # true only if this adult matured from paid brood
 
 # Species-specific base stats
 static var SPECIES_STATS: Dictionary = {
@@ -193,4 +210,10 @@ func duplicate() -> AntState:
 	new_ant.age = age
 	new_ant.carry_load = carry_load
 	new_ant.last_damage_time = last_damage_time
+	new_ant.forage_phase = forage_phase
+	new_ant.carry_food = carry_food
+	new_ant.food_source_id = food_source_id
+	new_ant.nest_position = nest_position
+	new_ant.paid_food = paid_food
+	new_ant.from_brood = from_brood
 	return new_ant

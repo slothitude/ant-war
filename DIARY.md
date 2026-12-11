@@ -135,3 +135,35 @@ commits from subdirs without their own repo.
 - **Regression**: test_m1 + test_m1_sel suites green (0 FAIL/ERROR) after the
   presentation pass. New files: nature_loader.gd, walking_ant_lab.*, 
   creature_lab.*, xiii_outline.gdshader, tools/bake_ground_texture.py.
+
+## 2026-12-12 (2) — Full-RTS turn: XIII in-game, M2 economy green, fauna live
+- **THE TERRAIN GHOST (found + slain)**: the battlefield never rendered — every
+  triangle wound counter-clockwise and Godot culls backfaces. We had been
+  staring at the SKY'S GROUND HALF (0.15,0.12,0.08 = the "black terrain").
+  Fix: clockwise index order. Same law the fauna agent hit in its lab.
+  Also: terrain UVs were int/int-divided to (0,0) and the hand-rolled normals
+  were horizontal (edge×axis crosses) — both fixed.
+- **Terrain material**: custom unshaded splat shader retired →
+  StandardMaterial3D + Blender soil bake + DIFFUSE_TOON. Receives REAL sun
+  shadows now (ants shadow on the ground). Fog off (XIII = crisp).
+- **In-game XIII**: AntVisual upgraded — toon materials (shared cache),
+  ink outlines, solid cylinder limbs + knee/foot balls, cylinder mandibles +
+  mouth, 12 body hairs, tripod sway (roll/side on the gait clock).
+- **Nature scatter**: world_controller scatters the MegaKit/KayKit palette
+  (18 trees, giants, bushes, 90 grass, rocks, pebbles...) on get_height_at.
+- **FaunaField wired**: 12 FBX species (ants, beetles, spiders, scorpion,
+  frog, gecko, mouse, centipede...) as toon+outline props on the terrain;
+  wiring = height_fn lambda (fauna API takes (x,z) floats).
+- **M2 ECONOMY GREEN (agent lane)**: granary/food_source/brood/queen/colony +
+  forage FSM — colony grows 20→40 on food income only; starved larva dies;
+  fed larva matures; soldier ×36; M2 LAW asserted in spawn_paid_ant.
+  test_m2 83→84 assertions green ×2; M1 suites unaffected.
+  Design conflicts recorded: SPECIES_STATS vs doc §2; brood capacity
+  placeholder 20 until DIG; larva feeding implemented literally (4/window).
+- **HUD (agent lane)**: GameHud (RA2-style sidebar) ready + verified in
+  hud_lab; wiring pending (needs bootstrap hook — next turn).
+- **Regression**: test_m1 17, test_m1_sel 18, test_m2 84 — PASS, 0 FAIL.
+- **Deferred**: terrain texture shimmer (grain aliasing at distance),
+  warmer soil tint, HUD wiring, drag-box multi-select, combat lane (M3) on
+  top of the now-green economy, underground 2.5D cross-section (owner
+  directive: underground base is 2.5D, ants in side profile).
