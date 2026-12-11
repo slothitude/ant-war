@@ -14,7 +14,8 @@ config_features="PackedStringArray(\"editor\")"
 
 [application]
 
-run/main_scene="res://scenes/bootstrap.tscn"
+config/name="ANT WAR"
+run/main_scene="res://scenes/bisect_scene.tscn"
 config/features=PackedStringArray("4.7")
 run/first_scene="res://scenes/bootstrap.tscn"
 
