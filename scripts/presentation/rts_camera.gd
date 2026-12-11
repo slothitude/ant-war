@@ -8,7 +8,7 @@ class_name RTSCamera
 @export var pan_speed: float = 30.0
 @export var pan_acceleration: float = 20.0
 @export var pan_drag: float = 10.0
-@export var edge_pan_enabled: bool = true
+@export var edge_pan_enabled: bool = false  # GSCL fix 12-11: stale mouse positions raced the camera to the map edge
 @export var edge_pan_margin: float = 20.0
 @export var edge_pan_speed: float = 25.0
 
@@ -94,6 +94,13 @@ func _input(event: InputEvent) -> void:
 		target_pitch = clamp(orbit_start_pitch - delta.y * orbit_speed * 100.0, min_pitch, max_pitch)
 
 func _process(delta: float) -> void:
+	# GSCL fix 12-11: an unfocused window reports stale mouse positions —
+	# decay velocity and only clamp; never steer while we are not focused
+	if not get_window().has_focus():
+		current_velocity = current_velocity.lerp(Vector3.ZERO, pan_drag * delta)
+		_interpolate_camera(delta)
+		_clamp_to_bounds()
+		return
 	_handle_pan_input(delta)
 	_interpolate_camera(delta)
 	_clamp_to_bounds()
