@@ -36,9 +36,26 @@ var dead_ant_ids: Dictionary = {}    # id -> true; IDs are never reused (design 
 var morale_log: Array = []           # colony morale events (hook only; system out of scope)
 var _queen_endangered: Dictionary = {}  # colony_id -> bool (emit once per state crossing)
 
+# M3b enemy-AI drivers: ColonyAI instances ticked by the sim. Each drives its
+# colony through the public order/queen APIs only (M4 law — no hidden writes).
+var ai_drivers: Array = []
+
+# M3b no-cheat audit: every successful call through a public order API is
+# counted. ColonyAI.action_log must reconcile against these counters — a
+# direct ant-field write would bypass them and show up as a gap.
+var order_api_calls: Dictionary = {}  # api name -> successful-call count
+
 # Staggered thinking: only 1/N ants think per tick
 var think_stagger: int = 20
 var think_counter: int = 0
+
+func _count_order(api: String) -> void:
+	order_api_calls[api] = order_api_calls.get(api, 0) + 1
+
+## Attach an enemy-colony driver; the sim ticks it every simulation tick
+## (the driver staggers its own decision buckets internally).
+func add_ai_driver(ai) -> void:
+	ai_drivers.append(ai)
 
 func _ready() -> void:
 	# Pre-allocate for performance
@@ -103,6 +120,11 @@ func _simulation_tick(delta: float) -> void:
 		if colony.queen != null:
 			colony.queen.tick(delta, colony)
 		colony.tick_brood(delta, self)
+
+	# M3b enemy-AI will: each driver thinks on its own staggered cadence and
+	# reaches the world only through the public order/queen APIs (M4 law).
+	for ai in ai_drivers:
+		ai.think()
 
 func _execute_task(ant: AntState, delta: float) -> void:
 	match ant.task:
@@ -271,15 +293,19 @@ func _task_attack(ant: AntState, delta: float) -> void:
 
 func _task_defend(ant: AntState, delta: float) -> void:
 	if ant.target is Vector3:
-		var dist = ant.position.distance_to(ant.target)
+		var post: Vector3 = ant.target
+		var dist = ant.position.distance_to(post)
 		if dist > 5.0:
-			ant.task = AntState.Task.MOVE
+			# March to the post — but stay on DEFEND: a defend order is not a
+			# move order, so arrival holds the line instead of bouncing to IDLE.
+			if _seek_point(ant, post, delta, 4.0):
+				ant.velocity = Vector3.ZERO
 		else:
 			# Hold the line: defending settles velocity to zero.
 			ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
 			# Patrol only when calm — an alarmed defender holds, never wanders.
 			if not ant.alarmed and randf() < 0.01:
-				var patrol_point = ant.target + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
+				var patrol_point = post + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
 				ant.target = patrol_point
 				ant.task = AntState.Task.MOVE
 
@@ -495,6 +521,7 @@ func order_move(ant_id: int, target: Vector3) -> bool:
 		var ant = ants[ant_id]
 		if ant.is_alive:
 			ant.set_task(AntState.Task.MOVE, target)
+			_count_order("order_move")
 			return true
 	return false
 
@@ -504,6 +531,7 @@ func order_attack(attacker_id: int, target_id: int) -> bool:
 		var target = ants[target_id]
 		if ant.is_alive and target.is_alive:
 			ant.set_task(AntState.Task.ATTACK, target_id)
+			_count_order("order_attack")
 			return true
 	return false
 
@@ -514,6 +542,31 @@ func order_forage(ant_id: int) -> bool:
 		if ant.is_alive:
 			ant.set_task(AntState.Task.FORAGE)
 			ant.forage_phase = AntState.ForagePhase.SEEK_SOURCE
+			_count_order("order_forage")
+			return true
+	return false
+
+## Attack-move (M4 order matrix): advance to the point and fight anything met
+## on the way. The order carries no target the ant cannot see — engagement is
+## the ant's OWN threat gate (same perception as everyone else), so this is
+## the shared player/AI attack-move, never an aimbot.
+func order_attack_move(ant_id: int, target: Vector3) -> bool:
+	if ants.has(ant_id):
+		var ant = ants[ant_id]
+		if ant.is_alive:
+			ant.set_task(AntState.Task.MOVE, target)
+			_count_order("order_attack_move")
+			return true
+	return false
+
+## Defend the given post: march there if far (still DEFEND — a defend order is
+## not a move order), hold the line on arrival.
+func order_defend(ant_id: int, post: Vector3) -> bool:
+	if ants.has(ant_id):
+		var ant = ants[ant_id]
+		if ant.is_alive:
+			ant.set_task(AntState.Task.DEFEND, post)
+			_count_order("order_defend")
 			return true
 	return false
 
