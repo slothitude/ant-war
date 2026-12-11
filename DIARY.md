@@ -167,3 +167,16 @@ commits from subdirs without their own repo.
   warmer soil tint, HUD wiring, drag-box multi-select, combat lane (M3) on
   top of the now-green economy, underground 2.5D cross-section (owner
   directive: underground base is 2.5D, ants in side profile).
+
+## 2026-12-12 (3) — JAM ENTRY: Miwale Weekly AI Jam #5 (owner entered)
+- **Deadline 2026-12-16 17:00.** Theme drops at jam start. AI use mandatory,
+  disclosed. Windows build required, browser build bonus. New project only —
+  ANT WAR started 12-11 (inside the window; owner accepted the gray zone).
+- **Asset licenses VERIFIED**: MegaKit = Quaternius CC0; KayKit FREE 1.0 =
+  Kay Lousberg CC0; Everything Library Animals = David O'Reilly CC BY 4.0
+  (credit line required, now in assets/LICENSES.md). Packs UN-gitignored and
+  committed into the repo (LICENSES-PENDING.md retired).
+- **Export pipeline**: Godot 4.7.1 export templates downloading (official
+  release mirror) → %LOCALAPPDATA%/Godot/export_templates/.
+- Jam slice scope: colony economy (M2 green) + combat (lane running) + enemy
+  AI colony + victory/defeat + title/end screen + Windows export.
