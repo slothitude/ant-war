@@ -10,3 +10,5 @@ Game code, Blender-baked ground texture (assets/ground/), and all scripts:
 part of ANT WAR (repo license applies).
 
 Sources: quaternius.itch.io/stylized-nature-megakit · quaternius.com/packs/stylizednaturemegakit.html · kaylousberg.itch.io/kaykit-forest · hydecogames.com (Everything Library CC BY 4.0)
+
+| assets/underground_tiles/ — Zonee Work Underground Tileset (244 PNG tiles) | Zonee Work | custom (games OK, commercial OK, modify OK) | **LOCAL ONLY — NOT IN GIT** (license forbids public repos); credit appreciated per pack page |
