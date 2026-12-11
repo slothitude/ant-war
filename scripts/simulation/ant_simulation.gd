@@ -4,6 +4,9 @@ signal ant_spawned(ant: AntState)
 signal ant_died(ant_id: int)
 signal ant_moved(ant_id: int, new_position: Vector3)
 signal ant_task_changed(ant_id: int, new_task: int)
+signal ant_gripped(attacker_id: int, target_id: int)
+signal ant_grip_broken(releaser_id: int, partner_id: int)
+signal colony_morale_event(colony_id: int, kind: String, detail: Dictionary)
 
 ## Ant Simulation — Headless simulation kernel
 ## Part of the SIMULATION system
@@ -26,6 +29,12 @@ var colonies: Dictionary = {}        # colony_id -> Colony
 var food_sources: Dictionary = {}    # source_id -> FoodSource
 var next_colony_id: int = 1
 var next_food_source_id: int = 1
+
+# M3 combat state
+const COMBAT_DAMAGE_RATE: float = 2.0  # damage_per_tick multiplier (per second of combat)
+var dead_ant_ids: Dictionary = {}    # id -> true; IDs are never reused (design 3.2)
+var morale_log: Array = []           # colony morale events (hook only; system out of scope)
+var _queen_endangered: Dictionary = {}  # colony_id -> bool (emit once per state crossing)
 
 # Staggered thinking: only 1/N ants think per tick
 var think_stagger: int = 20
@@ -59,14 +68,24 @@ func _simulation_tick(delta: float) -> void:
 	
 	# Update ants
 	think_counter = (think_counter + 1) % think_stagger
-	
+
 	for ant in ants.values():
 		if not ant.is_alive:
 			continue
-		
+
 		# Age
 		ant.age += delta
-		
+
+		# Alarm memory expiry: an alarmed defender only holds so long (M3).
+		if ant.alarm_memory_until_tick >= 0 and tick_count > ant.alarm_memory_until_tick:
+			ant.alarmed = false
+			ant.alarm_memory_until_tick = -1
+
+		# M3 threat gate — perception poll -> closed-enum decision, staggered
+		# (every 5th tick per ant); alarmed allies re-run it sooner.
+		if _threat_gate_due(ant):
+			_run_threat_gate(ant)
+
 		# Stamina regeneration
 		ant.stamina = min(ant.stamina + delta * 10.0, ant.max_stamina)
 		
@@ -122,7 +141,7 @@ func _task_move(ant: AntState, delta: float) -> void:
 			emit_signal("ant_task_changed", ant.id, int(AntState.Task.IDLE))
 		else:
 			# Seek with arrival
-			var desired_speed = ant.max_speed
+			var desired_speed = ant.max_speed * _speed_factor(ant)
 			if dist < 2.0:
 				desired_speed *= dist / 2.0  # Slow down on approach
 			
@@ -203,7 +222,7 @@ func _seek_point(ant: AntState, target_pos: Vector3, delta: float, arrive_radius
 	if dist <= arrive_radius:
 		ant.velocity = Vector3.ZERO
 		return true
-	var desired_speed = ant.max_speed
+	var desired_speed = ant.max_speed * _speed_factor(ant)
 	if dist < 2.0:
 		desired_speed *= dist / 2.0  # Slow down on approach
 	var desired_vel = to_target.normalized() * desired_speed
@@ -215,29 +234,40 @@ func _seek_point(ant: AntState, target_pos: Vector3, delta: float, arrive_radius
 		ant.rotation = ant.rotation.slerp(target_rot, 10.0 * delta)
 	return false
 
+## Grip speed gate (M3): both ants of a locked pair lose speed — design 3.2.
+func _speed_factor(ant: AntState) -> float:
+	if ant.grip_partner_id >= 0:
+		return Combat.GRIP_SPEED_FACTOR
+	return 1.0
+
+## Attack (M3): close on the held int target, hit with damage_per_tick, and —
+## for soldiers — lock the target in a grip pair (both lose speed, design 3.2).
 func _task_attack(ant: AntState, delta: float) -> void:
-	if ant.target is int:
-		var target_id: int = ant.target
-		if ants.has(target_id):
-			var target_ant = ants[target_id]
-			if target_ant.is_alive:
-				var dist = ant.position.distance_to(target_ant.position)
-				if dist <= ant.attack_range:
-					# Attack
-					target_ant.take_damage(ant.get_attack_damage() * delta * 2.0, ant.id)
-					ant.velocity = Vector3.ZERO
-				else:
-					# Move to target
-					ant.target = target_ant.position
-					_task_move(ant, delta)
-			else:
-				# Target dead
-				ant.task = AntState.Task.IDLE
-				ant.target = null
-		else:
-			# Target invalid
-			ant.task = AntState.Task.IDLE
-			ant.target = null
+	if not (ant.target is int):
+		ant.task = AntState.Task.IDLE
+		ant.target = null
+		return
+	var target_ant: AntState = ants.get(ant.target, null)
+	if target_ant == null or not target_ant.is_alive:
+		# Target gone: release any lock and stand by (the gate may re-engage).
+		_break_grip(ant)
+		ant.task = AntState.Task.IDLE
+		ant.target = null
+		return
+	var dist: float = ant.position.distance_to(target_ant.position)
+	if dist <= ant.attack_range:
+		# In range: soldiers lock on, everyone hits.
+		if ant.caste == AntState.Caste.SOLDIER:
+			_form_grip(ant, target_ant)
+		if target_ant.take_damage(ant.damage_per_tick(delta, COMBAT_DAMAGE_RATE), ant.id):
+			_finalize_death(target_ant)
+		_maybe_queen_morale(target_ant)
+		ant.velocity = Vector3.ZERO
+	else:
+		# Chase while keeping the int target (never clobber it with a point).
+		if dist > ant.attack_range + Combat.GRIP_BREAK_SLACK:
+			_break_grip(ant)
+		_seek_point(ant, target_ant.position, delta, ant.attack_range * 0.8)
 
 func _task_defend(ant: AntState, delta: float) -> void:
 	if ant.target is Vector3:
@@ -245,8 +275,10 @@ func _task_defend(ant: AntState, delta: float) -> void:
 		if dist > 5.0:
 			ant.task = AntState.Task.MOVE
 		else:
-			# Patrol around defend point
-			if randf() < 0.01:
+			# Hold the line: defending settles velocity to zero.
+			ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+			# Patrol only when calm — an alarmed defender holds, never wanders.
+			if not ant.alarmed and randf() < 0.01:
 				var patrol_point = ant.target + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
 				ant.target = patrol_point
 				ant.task = AntState.Task.MOVE
@@ -267,6 +299,9 @@ func _task_dig(ant: AntState, delta: float) -> void:
 		_task_move(ant, delta)
 
 func _integrate_movement(ant: AntState, delta: float) -> void:
+	# Grip law (design 3.2): a locked pair loses speed — cap both every tick.
+	if ant.grip_partner_id >= 0:
+		ant.velocity = ant.velocity.limit_length(ant.max_speed * Combat.GRIP_SPEED_FACTOR)
 	if ant.velocity.length() > 0.001:
 		var old_pos = ant.position
 		ant.position += ant.velocity * delta
@@ -319,9 +354,135 @@ func kill_ant(ant_id: int) -> bool:
 		var ant = ants[ant_id]
 		if ant.is_alive:
 			ant.die()
-			emit_signal("ant_died", ant_id)
+			_finalize_death(ant)
 			return true
 	return false
+
+# --- M3 COMBAT: threat gate, alarm, grip, death, carrion, morale -----------
+
+## Staggered gate schedule: every THREAT_GATE_INTERVAL_TICKS-th tick per ant
+## (offset by id so the colony's gates spread out), plus an immediate re-run
+## for alarmed allies (set by _broadcast_alarm).
+func _threat_gate_due(ant: AntState) -> bool:
+	if ant.alarm_gate_due_tick >= 0 and tick_count >= ant.alarm_gate_due_tick:
+		return true
+	return (tick_count + ant.id) % Combat.THREAT_GATE_INTERVAL_TICKS == 0
+
+## One combat poll over the spatial grid: the nearest enemy ant (a different
+## colony) within ENGAGE_RANGE. Doc 3.2: perception poll -> FSM update.
+func _combat_poll(ant: AntState) -> AntState:
+	var nearest: AntState = null
+	var nearest_dist: float = INF
+	for other in get_nearby_ants(ant.position, Combat.ENGAGE_RANGE):
+		if other.id == ant.id or other.colony_id == ant.colony_id:
+			continue
+		var d: float = ant.position.distance_to(other.position)
+		if d < nearest_dist:
+			nearest_dist = d
+			nearest = other
+	return nearest
+
+## The threat gate (M3, closed-enum law): threat within ENGAGE_RANGE builds
+## [ignore, engage, retreat, alarm]; score = confidence; sub-floor keeps the
+## previous task. The decision is cited on the ant (candidates + confidence).
+func _run_threat_gate(ant: AntState) -> void:
+	ant.alarm_gate_due_tick = -1  # consume any pending alarm re-run
+	var threat: AntState = _combat_poll(ant)
+	var decision: int = Combat.decide_threat(ant, threat)
+	match decision:
+		Combat.ThreatDecision.ENGAGE:
+			if threat != null:
+				ant.set_task(AntState.Task.ATTACK, threat.id)
+				_broadcast_alarm(ant, threat.position)
+		Combat.ThreatDecision.RETREAT:
+			ant.set_task(AntState.Task.MOVE, ant.nest_position)
+		Combat.ThreatDecision.ALARM:
+			_broadcast_alarm(ant, ant.position)
+			if ant.task != AntState.Task.DEFEND:
+				ant.set_task(AntState.Task.DEFEND, ant.position)
+		_:
+			pass  # IGNORE / sub-floor: keep the previous task
+
+## Combat lays ALARM (design 3.4, range 12 m): allies re-run their threat gate
+## soon (staggered) and any ally without a combat task turns to defend the
+## alarm point — the "defend/engage" answer to a raid.
+func _broadcast_alarm(source: AntState, threat_position: Vector3) -> void:
+	for ally in get_nearby_ants(source.position, Combat.ALARM_RADIUS):
+		if ally.id == source.id or ally.colony_id != source.colony_id:
+			continue
+		ally.alarmed = true
+		ally.alarm_position = threat_position
+		ally.alarm_memory_until_tick = tick_count + Combat.ALARM_MEMORY_TICKS
+		if ally.alarm_gate_due_tick < 0 or ally.alarm_gate_due_tick > tick_count + 1:
+			ally.alarm_gate_due_tick = tick_count + 1 + (ally.id % 2)
+		if ally.task != AntState.Task.ATTACK and ally.task != AntState.Task.DEFEND:
+			ally.set_task(AntState.Task.DEFEND, threat_position)
+
+## Grip (design 3.2): a soldier locks its target — a flag PAIR, both entries
+## set, both ants slowed (see _speed_factor / _integrate_movement).
+func _form_grip(attacker: AntState, target: AntState) -> void:
+	if not target.is_alive:
+		return
+	if attacker.grip_partner_id == target.id and target.grip_partner_id == attacker.id:
+		return  # already locked
+	_break_grip(attacker)
+	_break_grip(target)
+	attacker.grip_partner_id = target.id
+	target.grip_partner_id = attacker.id
+	emit_signal("ant_gripped", attacker.id, target.id)
+
+## Release one side of a grip pair (and the partner's back-reference).
+func _break_grip(ant: AntState) -> void:
+	if ant.grip_partner_id < 0:
+		return
+	var partner_id: int = ant.grip_partner_id
+	var partner: AntState = ants.get(partner_id, null)
+	ant.grip_partner_id = -1
+	if partner != null and partner.grip_partner_id == ant.id:
+		partner.grip_partner_id = -1
+	emit_signal("ant_grip_broken", ant.id, partner_id)
+
+## THE ONE DEATH PATH (M3): combat damage and kill_ant both land here, once —
+## ant_died signal, the ID recorded dead forever (never reused), the corpse
+## dropped as carrion food, any grip released, a queen's fall raising the
+## colony morale event and silencing the egg layer (design 3.3).
+func _finalize_death(ant: AntState) -> void:
+	if dead_ant_ids.has(ant.id):
+		return  # already reported — never double-count a death
+	dead_ant_ids[ant.id] = true
+	_break_grip(ant)
+	# Corpses become carrion entities — food the economy can forage (design 3.2).
+	var carrion: FoodSource = add_food_source(ant.position, Combat.carrion_amount(ant.caste), "carrion")
+	if ant.caste == AntState.Caste.QUEEN:
+		var colony = colonies.get(ant.colony_id)
+		if colony != null:
+			if colony.queen != null:
+				colony.queen.alive = false  # queen death -> no new ants (design 3.3)
+			_record_morale(ant.colony_id, "queen_slain", {"ant_id": ant.id, "carrion_id": carrion.id})
+	emit_signal("ant_died", ant.id)
+
+## Queen guard hook: the enemy queen is a valid target; when her health runs
+## low the colony gets a morale event (log + signal only — the full morale
+## system is out of M3 scope).
+func _maybe_queen_morale(ant: AntState) -> void:
+	if ant.caste != AntState.Caste.QUEEN or not ant.is_alive:
+		return
+	var colony = colonies.get(ant.colony_id)
+	if colony == null:
+		return
+	var fraction: float = ant.health / maxf(ant.max_health, 0.001)
+	var endangered: bool = fraction < Combat.RETREAT_HEALTH_FRACTION
+	var was: bool = _queen_endangered.get(ant.colony_id, false)
+	if endangered and not was:
+		_queen_endangered[ant.colony_id] = true
+		_record_morale(ant.colony_id, "queen_endangered", {"ant_id": ant.id, "health_fraction": fraction})
+	elif not endangered and was:
+		_queen_endangered[ant.colony_id] = false
+		_record_morale(ant.colony_id, "queen_recovering", {"ant_id": ant.id, "health_fraction": fraction})
+
+func _record_morale(colony_id: int, kind: String, detail: Dictionary) -> void:
+	morale_log.append({"colony_id": colony_id, "kind": kind, "tick": tick_count, "detail": detail})
+	emit_signal("colony_morale_event", colony_id, kind, detail)
 
 func remove_ant(ant_id: int) -> bool:
 	if ants.has(ant_id):
@@ -364,6 +525,7 @@ func add_colony(nest_position: Vector3, starting_food: float = 0.0, granary_capa
 	colony.sim = self
 	colony.queen = Queen.new()
 	colony.queen_ant = spawn_ant(AntState.Species.FIRE, AntState.Caste.QUEEN, nest_position, cid)
+	colony.queen_ant.nest_position = nest_position  # a retreating queen must know home
 	colonies[cid] = colony
 	return colony
 

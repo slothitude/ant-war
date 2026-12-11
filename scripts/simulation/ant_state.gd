@@ -73,6 +73,16 @@ var nest_position: Vector3 = Vector3.ZERO  # colony nest / granary door
 var paid_food: float = -1.0          # egg cost debited for this ant; -1 = not colony-spawned (founder)
 var from_brood: bool = false         # true only if this adult matured from paid brood
 
+# Combat fields (M3) — data only; the decision law lives in Combat
+var grip_partner_id: int = -1        # grip pair: BOTH entries set while the soldier holds the lock
+var alarmed: bool = false            # received an ALARM broadcast (combat lays ALARM, 12 m)
+var alarm_position: Vector3 = Vector3.ZERO  # where the alarm came from (defenders face it)
+var alarm_gate_due_tick: int = -1    # alarmed allies re-run the threat gate soon (staggered)
+var alarm_memory_until_tick: int = -1
+var last_threat_decision: int = -1   # Combat.ThreatDecision of the last won gate run (-1 = none yet)
+var last_threat_confidence: float = 0.0
+var last_threat_candidates: Dictionary = {}  # M3 law: the decision cites its candidates
+
 # Species-specific base stats
 static var SPECIES_STATS: Dictionary = {
 	Species.FIRE: {
@@ -197,6 +207,15 @@ func get_attack_damage() -> float:
 	var c_mult = CASTE_MULTIPLIERS[caste]
 	return s_stats["attack_damage"] * c_mult["damage"]
 
+## Damage dealt per tick: base x species x caste (SPECIES_STATS/CASTE_MULTIPLIERS)
+## scaled by the sim's per-second combat rate. M3 helper (damage-per-hit style).
+func damage_per_tick(delta: float, rate: float = 2.0) -> float:
+	return get_attack_damage() * delta * rate
+
+## Grip: a soldier's lock is a flag PAIR — both ants read as gripped (M3).
+func is_gripped() -> bool:
+	return grip_partner_id >= 0
+
 func duplicate() -> AntState:
 	var new_ant = AntState.new(id, species, caste, position, colony_id)
 	new_ant.health = health
@@ -216,4 +235,12 @@ func duplicate() -> AntState:
 	new_ant.nest_position = nest_position
 	new_ant.paid_food = paid_food
 	new_ant.from_brood = from_brood
+	new_ant.grip_partner_id = grip_partner_id
+	new_ant.alarmed = alarmed
+	new_ant.alarm_position = alarm_position
+	new_ant.alarm_gate_due_tick = alarm_gate_due_tick
+	new_ant.alarm_memory_until_tick = alarm_memory_until_tick
+	new_ant.last_threat_decision = last_threat_decision
+	new_ant.last_threat_confidence = last_threat_confidence
+	new_ant.last_threat_candidates = last_threat_candidates.duplicate()
 	return new_ant
