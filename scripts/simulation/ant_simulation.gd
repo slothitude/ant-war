@@ -266,6 +266,21 @@ func order_attack(attacker_id: int, target_id: int) -> bool:
 			return true
 	return false
 
+## Selection core — nearest living ant within max_radius of a world point.
+## The presentation layer raycasts and hands us the ground hit; the pick
+## itself lives here so it is testable headless. Returns -1 for none.
+func pick_ant_at(click_position: Vector3, max_radius: float = 1.5) -> int:
+	var best_id := -1
+	var best_dist := max_radius
+	for ant in ants.values():
+		if not ant.is_alive:
+			continue
+		var dist = ant.position.distance_to(click_position)
+		if dist <= best_dist:
+			best_dist = dist
+			best_id = ant.id
+	return best_id
+
 func get_ant(ant_id: int) -> AntState:
 	return ants.get(ant_id, null)
 

@@ -1,5 +1,81 @@
 # ANT WAR — DIARY
 
+## 2026-12-11 — M1 FINISHED: selection, orders, kernel visuals, benchmark
+
+**M1-finish gates: GREEN.** `test_m1.gd` PASS ×2 consecutive (16/16),
+`test_m1_sel.gd` PASS ×2 consecutive (17/17), `--import` exit 0 with 0
+errors, 25 s headless game run with 0 script/shader errors.
+
+**Built:**
+- Selection core in the kernel: `AntSimulation.pick_ant_at(pos, radius)`
+  (nearest living ant, -1 if none) — testable headless. The world layer
+  raycasts the ground and hands the hit point to the kernel.
+- Orders: RMB → one `order_move(ant_id, target)` per selected ant (already
+  sim-driven; the plumbing is now exercised by tests).
+- SelectionRing: found via `../SelectionRing` (it was looked up as a child
+  of WorldController and never found), scaled 2×, material applied, and it
+  now RIDES the selected ant every frame; hides on deselect/death.
+- Kernel ant translated to `scripts/presentation/ant_visual.gd` from the
+  proven `qwen4/.tmp-minproj/ant_min.gd`: sphere-chain body (abdomen/petiole/
+  thorax/head) + eyes + antennae + 6 sphere-chain legs, tripod gait driven by
+  AntState speed, per-species shell tint, shared mesh/material caches
+  (~112 instances/ant, 40 ants). Visuals follow AntState x/z each frame; y is
+  the world layer's terrain projection (the sim is a flat y=0 world).
+- Benchmark: `tests/bench_m1.gd` — 40 ants, 200 ticks (10 sim-seconds) with
+  periodic move orders, prints avg/min FPS-equivalent.
+- New suite `tests/test_m1_sel.gd` (pick radius/dead/nearest, order plumbing,
+  reorder after arrival, kernel-rig build, visual-follows-AntState).
+
+**Benchmark (Rog, headless, Godot 4.7.1):** 40 ants, 10 sim-seconds,
+wall ~0.02–0.03 s, avg tick 0.106–0.129 ms, max tick ~0.3 ms.
+FPS-equivalent (ticks/s): **avg 7539 / min 6205** on the final gated run;
+3 runs ranged avg 7539–9162, min 6205–8772. ~370× real-time headroom at 40 ants.
+
+**Bugs the milestone flushed out (all fixed):**
+- `test_unique_ids` never actually ran — `Array.deduplicate()` doesn't exist
+  in Godot 4; it script-errored before asserting, so "15/15" was hollow on
+  test 1. Rewrote with a set. Suite is honestly 16/16 now.
+- Selection raycast EXCLUDED the ground it was masked to hit — selection
+  could never fire. Ring lookup was `get_node_or_null("SelectionRing")` from
+  a sibling — never found either.
+- Signals were connected AFTER `_spawn_initial_ants` — the 40 spawned ants
+  emitted into the void: zero visual nodes ever existed.
+- `ant_visual.gd` was dead weight: `%BodyRoot` unique-name lookups with no
+  unique names in ant.tscn, and a 2-arg `update_from_simulation` called with
+  6 args (per-frame runtime errors). Replaced with the kernel translation.
+- Selection-ring shader used Godot-3 `CAMERA_MATRIX` → failed to compile
+  once the lookup fix let it load. Now `INV_VIEW_MATRIX` (as the terrain
+  shader already does).
+- **The battlefield was flat.** `terrain_size.x / terrain_resolution` is
+  int/int = `200/512` = 0 in GDScript: every terrain vertex sampled noise at
+  (0,0) and every `get_height_at` divided by zero → `lerp(…, inf)` = NaN →
+  all 40 ants spawned at NaN y (thousands of `is_finite` rejections). Float
+  division restores the heightmap and honest spawn heights.
+- Headless `--script` runs enter `_initialize` before the root window is in
+  a tree: `_ready` never fires, so `AntVisual` builds its rig lazily inside
+  `update_from_simulation` (idempotent).
+
+**Deviations/notes for the owner:**
+- `ant_toon_shader.gdshader` and `terrain_toon_shader.gdshader` still carry
+  the Godot-3 `CAMERA_MATRIX` — they are referenced NOWHERE (world_controller
+  builds its shaders from inline strings) so I left them; delete or port.
+- RMB does double duty: press = move order (world) AND orbit-start (camera).
+  An orbit drag also issues one order at press point. Fine for M1; disambiguate
+  (click vs drag) before M4's order matrix.
+- Sim clamps y to 0 (`_integrate_movement`); visuals ride terrain via the
+  world projection. If M2 wants true 3D positions, the sim needs a height
+  input, not the visual layer.
+- The stray `C:/Users/aaron/.git` home repo does NOT own this project —
+  ants has its own repo (master, origin set). Changes are uncommitted, owner
+  decides when to commit.
+
+Lessons paid for: the 2× gate is a TRUTH gate, not a formality — the old
+suite "passed" with a test that never ran; chase every is_finite/script-error
+line to its root even when the gate is green; int/int division bites silently
+in Godot (0, not 0.39) and turned a heightmap into NaN; when a headless
+`--script` SceneTree skips `_ready`, lazy-build beats tree-entrance
+assumptions.
+
 ## 2026-12-11 — M1 resuscitation + GSCL integration (that_guy foreman session)
 
 - **The test suite had never run.** Two harness bugs: `add_child()` isn't a
