@@ -29,29 +29,58 @@ extends Node3D
 
 const DigGridScript := preload("res://scripts/simulation/dig_grid.gd")
 
-const INK_Z := -0.55      # ink plane floats just in front of the soil faces
+const INK_Z := 0.55       # ink plane floats just in front of the soil faces
+                          # (+Z side: the lab camera looks from +Z toward -Z,
+                          # so +X reads right and the cutaway is not mirrored)
 const INK_T := 0.09       # ink line weight (m)
-const GRASS_H := 0.18     # turf strip thickness (m)
+const GRASS_H := 0.32     # turf strip thickness (m)
+const SKY_ROWS := 4.5     # sky band height above the surface line (rows)
 const ANT_SPEED := 1.4    # m/s along a tunnel
 const ANT_BOB_HZ := 7.0   # leg swing frequency
 const ANT_BOB_AMP := 0.45 # leg swing amplitude (rad)
-const ANT_SCALE := 0.9
+const ANT_SCALE := 1.1
 
-# Palette (XIII: flat cel-banded colors + black ink).
-const COL_SOIL := Color(0.54, 0.37, 0.22)
-const COL_TOPSOIL := Color(0.44, 0.30, 0.18)
-const COL_BEDROCK := Color(0.19, 0.19, 0.22)
-const COL_BEDROCK_BAND := Color(0.25, 0.25, 0.29)
-const COL_GRASS := Color(0.32, 0.50, 0.18)
-const COL_MOUND := Color(0.50, 0.35, 0.21)
-const COL_CAVE := Color(0.07, 0.05, 0.045)
-const COL_SKY := Color(0.63, 0.80, 0.92)
+# Pixel-art tileset (assets/underground_tiles — LICENSE: repo-forbidden, the
+# folder is gitignored; loaded at runtime by path only, never committed).
+# Roles (surveyed): tile02 = olive cobble soil fill; tile04 = near-black cave
+# void fill; tile05 = transparent rocky edge overlays (every sprite carries a
+# TOP edge — other directions are rotations); tile01 = dark hole pieces
+# (unused). Bedrock = soil cobbles tinted cool-dark.
+const TILE_BASE := "res://assets/underground_tiles/PNG"
+const TILE_SOIL := "tile02"
+const TILE_CAVE := "tile04"
+const TILE_EDGE := "tile05"
+const TILE_SOIL_IDX := 11
+const TILE_CAVE_IDX := 11
+const TILE_EDGE_IDX := 1
+
+# Palette (XIII: bright toon surface over moody pixel-art earth + black ink).
+const COL_SOIL := Color(0.47, 0.32, 0.18)
+const COL_TOPSOIL := Color(0.38, 0.26, 0.14)
+const COL_GRASS := Color(0.26, 0.46, 0.14)
+const COL_MOUND := Color(0.42, 0.29, 0.16)
+const COL_CAVE := Color(0.11, 0.085, 0.072)
+const COL_SKY := Color(0.66, 0.82, 0.93)
+const COL_SKY_DEEP := Color(0.52, 0.71, 0.87)
 const COL_INK := Color(0.055, 0.04, 0.04)
-const COL_ANT := Color(0.17, 0.09, 0.05)
+const COL_ANT := Color(0.72, 0.45, 0.18)
+const COL_TRUNK := Color(0.40, 0.28, 0.16)
+const COL_CANOPY := Color(0.24, 0.42, 0.16)
+const COL_BEDROCK_TINT := Color(0.52, 0.55, 0.72)  # cool dark cobbles
 
 var grid  # DigGrid — untyped so this runs before the global class cache knows DigGrid
 
+# Pixel-art earth: one MultiMesh per TEXTURE role (tiles can't vary per
+# instance). Fills are flat quads facing the camera; the four edge-overlay
+# layers are separate MultiMeshes so corner cells compose two lips.
 var _soil_mm: MultiMesh
+var _cave_mm: MultiMesh
+var _bed_mm: MultiMesh
+var _edge_u_mm: MultiMesh
+var _edge_d_mm: MultiMesh
+var _edge_l_mm: MultiMesh
+var _edge_r_mm: MultiMesh
+var _cap_mm: MultiMesh      # undulating surface-line terrain (top soil row)
 var _grass_mm: MultiMesh
 var _mound_mm: MultiMesh
 var _ink_mi: MeshInstance3D
@@ -80,10 +109,13 @@ func setup(dig_grid) -> void:
 	var C: float = DigGridScript.CELL
 
 	_build_environment_and_light()
+	_build_sky_band(W, C)
 	_build_cave_backdrop(W, D, C)
-	_build_soil_multimesh(W, D, C)
+	_build_earth_multimeshes(W, D, C)
+	_build_cap_multimesh(W, C)
 	_build_grass_multimesh(W, C)
 	_build_mound_multimesh(W, C)
+	_build_surface_props(W, C)
 	_rebuild_ink()
 
 	_ants_root = Node3D.new()
@@ -91,8 +123,34 @@ func setup(dig_grid) -> void:
 	add_child(_ants_root)
 
 
-## Cheap refresh after digging: only touches dirty cells' instance
-## transforms, refreshes grass/mound heights, rebuilds the boundary ink mesh.
+# --------------------------------------------- surface line (h of x) ----
+
+## Gentle terrain height over the flat grid: the visible top soil row
+## follows h(x) — base swell + slow sine + light noise, roughly -0.5..+1.4
+## cells (clamped >= 0). `wx` is continuous world metres.
+func _terrain_h(wx: float) -> float:
+	var h: float = 0.45 + 0.5 * sin(wx * 0.16 + 1.7) \
+		+ 0.45 * _noise.get_noise_2d(wx * 0.9, 7.3)
+	return maxf(h, 0.0)
+
+
+## Cap height of column x (whole cells worth of swell above row 0). A column
+## whose row 0 is dug out loses its turf cap — the mouth opens to the sky.
+func _cap_h(x: int) -> float:
+	if grid.is_open(x, 0):
+		return 0.0
+	return _terrain_h((x + 0.5) * DigGridScript.CELL)
+
+
+## World Y of the walkable ground at world x (stepped, per column).
+func _cap_top_y(wx: float) -> float:
+	var col: int = clampi(int(wx / DigGridScript.CELL), 0, DigGridScript.WIDTH - 1)
+	return _cap_h(col) * DigGridScript.CELL
+
+
+## Cheap refresh after digging: a carve changes the cell AND its four
+## neighbours (their wall-lip status flips), so refresh that cross, plus
+## grass/mound heights and the turf-line ink.
 func rebuild_dirty() -> void:
 	if grid == null:
 		return
@@ -100,11 +158,19 @@ func rebuild_dirty() -> void:
 	if dirty.is_empty():
 		return
 	var touched := {}
+	var cols := {}
 	for c in dirty:
-		_update_soil_cell(c.x, c.y)
-		touched[c.x] = true
-	for x in touched.keys():
+		touched[Vector2i(c.x, c.y)] = true
+		touched[Vector2i(c.x + 1, c.y)] = true
+		touched[Vector2i(c.x - 1, c.y)] = true
+		touched[Vector2i(c.x, c.y + 1)] = true
+		touched[Vector2i(c.x, c.y - 1)] = true
+		cols[c.x] = true
+	for c in touched.keys():
+		_refresh_cell_groups(c.x, c.y)
+	for x in cols.keys():
 		_update_grass_column(x)
+		_update_cap_column(x)
 	_refresh_mounds()
 	_rebuild_ink()
 
@@ -113,15 +179,13 @@ func rebuild_dirty() -> void:
 func update_cell(x: int, y: int) -> void:
 	if grid == null:
 		return
-	_update_soil_cell(x, y)
+	for c in [Vector2i(x, y), Vector2i(x + 1, y), Vector2i(x - 1, y),
+			Vector2i(x, y + 1), Vector2i(x, y - 1)]:
+		_refresh_cell_groups(c.x, c.y)
 	_update_grass_column(x)
+	_update_cap_column(x)
 	_refresh_mounds()
 	_rebuild_ink()
-
-
-func _update_soil_cell(x: int, y: int) -> void:
-	var W: int = DigGridScript.WIDTH
-	_soil_mm.set_instance_transform(y * W + x, _cell_transform(x, y))
 
 
 func _update_grass_column(x: int) -> void:
@@ -134,20 +198,165 @@ func _refresh_mounds() -> void:
 		_mound_mm.set_instance_transform(x, _mound_transform(x))
 
 
-func _cell_transform(x: int, y: int) -> Transform3D:
+# --------------------------------------------------- pixel-art earth ----
+
+func _quad_tf(x: int, y: int, z: float, rot: float, visible: bool) -> Transform3D:
 	var C: float = DigGridScript.CELL
-	var pos := Vector3((x + 0.5) * C, -(y + 0.5) * C, 0.0)
-	if grid.is_open(x, y):
-		return Transform3D(Basis.from_scale(Vector3.ZERO), pos)  # carved away
-	return Transform3D(Basis.from_scale(Vector3.ONE), pos)
+	var pos := Vector3((x + 0.5) * C, -(y + 0.5) * C, z)
+	if not visible:
+		return Transform3D(Basis.from_scale(Vector3.ZERO), pos)
+	return Transform3D(Basis.from_scale(Vector3.ONE).rotated(
+		Vector3(0, 0, 1), rot), pos)
+
+
+## Refresh all earth groups for one cell: fill (soil/bedrock/cave) plus its
+## four rocky wall lips.
+func _refresh_cell_groups(x: int, y: int) -> void:
+	if grid == null:
+		return
+	var W: int = DigGridScript.WIDTH
+	var D: int = DigGridScript.DEPTH
+	if x < 0 or x >= W or y < 0 or y >= D:
+		return
+	var idx := y * W + x
+	var open: bool = grid.is_open(x, y)
+	var bed := _grid_bedrock(y)
+	_soil_mm.set_instance_transform(idx,
+		_quad_tf(x, y, 0.0, 0.0, not open and not bed))
+	_bed_mm.set_instance_transform(idx,
+		_quad_tf(x, y, 0.0, 0.0, not open and bed))
+	_cave_mm.set_instance_transform(idx,
+		_quad_tf(x, y, -0.06, 0.0, open))
+	# Lips live on SOLID cells only, facing a genuinely CARVED neighbour —
+	# the turf cap owns the sky boundary at row 0, so no lip toward y < 0.
+	var solid := not open
+	var lip_u: bool = solid and y > 0 and grid.is_open(x, y - 1)
+	var lip_d: bool = solid and y + 1 < D and grid.is_open(x, y + 1)
+	var lip_l: bool = solid and x > 0 and grid.is_open(x - 1, y)
+	var lip_r: bool = solid and x + 1 < W and grid.is_open(x + 1, y)
+	_edge_u_mm.set_instance_transform(idx, _quad_tf(x, y, 0.04, 0.0, lip_u))
+	_edge_d_mm.set_instance_transform(idx, _quad_tf(x, y, 0.04, PI, lip_d))
+	_edge_l_mm.set_instance_transform(idx, _quad_tf(x, y, 0.04, PI * 0.5, lip_l))
+	_edge_r_mm.set_instance_transform(idx, _quad_tf(x, y, 0.04, -PI * 0.5, lip_r))
+
+
+## Runtime tile loading (LICENSE: the pack forbids repo inclusion — the
+## folder is gitignored and stays untracked; res:// resolves at runtime).
+func _tile_texture(dir: String, idx: int) -> Texture2D:
+	var path := "%s/%s/sprite_%02d.png" % [TILE_BASE, dir, idx]
+	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if img == null:
+		push_warning("UndergroundView: missing tile " + path)
+		return null
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## Pixel art: unshaded + nearest-with-mipmaps so tiles stay moody and flat;
+## per-instance vertex color provides the variation one texture can't. The
+## pack's art is dark, so the material carries an HDR boost to keep the
+## cobbles readable while the tints stay moody.
+const TILE_BOOST := Color(1.75, 1.7, 1.55)
+
+
+func _pixel_material(tex: Texture2D) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.albedo_color = TILE_BOOST
+	mat.vertex_color_use_as_albedo = true
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	return mat
+
+
+func _quad_mesh() -> QuadMesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(DigGridScript.CELL, DigGridScript.CELL)
+	return q
+
+
+func _earth_group(name_: String, tex: Texture2D, W: int, D: int) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _quad_mesh()
+	mm.instance_count = W * D
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = name_
+	mmi.multimesh = mm
+	if tex != null:
+		mmi.material_override = _pixel_material(tex)
+	add_child(mmi)
+	return mm
+
+
+func _build_earth_multimeshes(W: int, D: int, C: float) -> void:
+	var soil_tex := _tile_texture(TILE_SOIL, TILE_SOIL_IDX)
+	var cave_tex := _tile_texture(TILE_CAVE, TILE_CAVE_IDX)
+	var edge_tex := _tile_texture(TILE_EDGE, TILE_EDGE_IDX)
+	_soil_mm = _earth_group("SoilTiles", soil_tex, W, D)
+	_cave_mm = _earth_group("CaveTiles", cave_tex, W, D)
+	_bed_mm = _earth_group("BedrockTiles", soil_tex, W, D)
+	_edge_u_mm = _earth_group("LipUpTiles", edge_tex, W, D)
+	_edge_d_mm = _earth_group("LipDownTiles", edge_tex, W, D)
+	_edge_l_mm = _earth_group("LipLeftTiles", edge_tex, W, D)
+	_edge_r_mm = _earth_group("LipRightTiles", edge_tex, W, D)
+	for y in range(D):
+		for x in range(W):
+			_refresh_cell_groups(x, y)
+			var idx := y * W + x
+			_soil_mm.set_instance_color(idx, _soil_tint(x, y))
+			_cave_mm.set_instance_color(idx, _cave_tint(x, y))
+			_bed_mm.set_instance_color(idx, _bed_tint(x, y))
+			var e := _lip_tint(x, y)
+			_edge_u_mm.set_instance_color(idx, e)
+			_edge_d_mm.set_instance_color(idx, e)
+			_edge_l_mm.set_instance_color(idx, e)
+			_edge_r_mm.set_instance_color(idx, e)
+
+
+## Tints multiply the tile texture: soil goes moody with depth, bedrock reads
+## as cool dark cobbles, lips darken slightly with depth.
+func _mottle(x: int, y: int) -> float:
+	return _noise.get_noise_2d(float(x), float(y)) * 0.05
+
+
+func _soil_tint(x: int, y: int) -> Color:
+	var D: int = DigGridScript.DEPTH
+	var depth: float = float(y) / float(D)
+	return Color(1, 1, 1).darkened(depth * 0.3 + maxf(_mottle(x, y), 0.0))
+
+
+func _cave_tint(x: int, y: int) -> Color:
+	return Color(1, 1, 1).darkened(maxf(_mottle(x, y), 0.0))
+
+
+func _bed_tint(x: int, y: int) -> Color:
+	var band: float = 0.85 if (y % 2) == 0 else 1.0
+	return COL_BEDROCK_TINT * band
+
+
+func _lip_tint(x: int, y: int) -> Color:
+	var D: int = DigGridScript.DEPTH
+	var depth: float = float(y) / float(D)
+	return Color(1, 1, 1).darkened(depth * 0.12 + maxf(_mottle(x, y), 0.0))
 
 
 func _grass_transform(x: int) -> Transform3D:
 	var C: float = DigGridScript.CELL
-	var pos := Vector3((x + 0.5) * C, GRASS_H * 0.5, 0.0)
+	var s := _grass_scale(x)
+	var pos := Vector3((x + 0.5) * C, _cap_h(x) * C + GRASS_H * s * 0.5, 0.0)
 	if grid.is_open(x, 0):
 		return Transform3D(Basis.from_scale(Vector3.ZERO), pos)
-	return Transform3D(Basis.from_scale(Vector3.ONE), pos)
+	return Transform3D(Basis.from_scale(Vector3(1.0, s, 1.0)), pos)
+
+
+## Per-column tuft height jitter (deterministic), so the turf line reads as
+## grass rather than a painted stripe.
+func _grass_scale(x: int) -> float:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 900 + x
+	return rng.randf_range(0.7, 1.4)
 
 
 func _mound_transform(x: int) -> Transform3D:
@@ -156,61 +365,150 @@ func _mound_transform(x: int) -> Transform3D:
 	if h <= 0.001:
 		return Transform3D(Basis.from_scale(Vector3.ZERO),
 			Vector3((x + 0.5) * C, 0.0, 0.0))
-	return Transform3D(Basis.from_scale(Vector3(0.92, h, 0.92)),
+	# Full cell width: adjacent columns merge into one continuous mound.
+	return Transform3D(Basis.from_scale(Vector3(1.0, h, 1.0)),
 		Vector3((x + 0.5) * C, h * 0.5, 0.0))
 
 
 # ------------------------------------------------- multi-mesh blocks ----
 
-func _unit_box() -> BoxMesh:
-	var box := BoxMesh.new()
-	box.size = Vector3(DigGridScript.CELL, DigGridScript.CELL, DigGridScript.CELL)
-	return box
-
-
 func _toon_vertex_color_material() -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	NatureLoader.toonify(mat)
+	# Rim OFF for cells: box side faces exposed at carve boundaries are seen
+	# edge-on and catch grazing rim light, reading as pale sliver artifacts
+	# along tunnel walls. Banding comes from DIFFUSE_TOON alone.
+	mat.rim_enabled = false
 	return mat
-
-
-func _build_soil_multimesh(W: int, D: int, C: float) -> void:
-	_soil_mm = MultiMesh.new()
-	_soil_mm.transform_format = MultiMesh.TRANSFORM_3D
-	_soil_mm.use_colors = true
-	_soil_mm.mesh = _unit_box()
-	_soil_mm.instance_count = W * D
-	for y in range(D):
-		for x in range(W):
-			var idx := y * W + x
-			_soil_mm.set_instance_transform(idx, _cell_transform(x, y))
-			_soil_mm.set_instance_color(idx, _cell_color(x, y))
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "SoilBlock"
-	mmi.multimesh = _soil_mm
-	mmi.material_override = _toon_vertex_color_material()
-	add_child(mmi)
-
-
-## Per-cell albedo: mottled warm brown soil, darker damp topsoil band,
-## gently darkening with depth, banded dark-grey bedrock.
-func _cell_color(x: int, y: int) -> Color:
-	var D: int = DigGridScript.DEPTH
-	var mottle: float = _noise.get_noise_2d(float(x), float(y)) * 0.06
-	var depth: float = float(y) / float(D)
-	if _grid_bedrock(y):
-		var band: Color = COL_BEDROCK_BAND if (y % 2) == 0 else COL_BEDROCK
-		return band.darkened(maxf(mottle, 0.0))
-	var base: Color = COL_TOPSOIL if y < DigGridScript.GRASS_ROWS else COL_SOIL
-	var out: Color = base.darkened(depth * 0.22 + maxf(mottle, 0.0))
-	if mottle < 0.0:
-		out = out.lightened(-mottle)
-	return out
 
 
 func _grid_bedrock(y: int) -> bool:
 	return y >= DigGridScript.DEPTH - DigGridScript.BEDROCK_ROWS
+
+
+func _build_sky_band(W: int, C: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = "SkyBand"
+	var box := BoxMesh.new()
+	box.size = Vector3(W * C + 2.0, SKY_ROWS * C, 0.2)
+	mi.mesh = box
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = COL_SKY
+	mi.material_override = mat
+	mi.position = Vector3(W * C * 0.5, SKY_ROWS * C * 0.5, -0.85)
+	add_child(mi)
+
+
+## The visible top soil row follows the terrain height: one swell box per
+## column, stacked on row 0 (zero where the turf is dug out).
+func _cap_transform(x: int) -> Transform3D:
+	var C: float = DigGridScript.CELL
+	var h := _cap_h(x)
+	var pos := Vector3((x + 0.5) * C, h * C * 0.5, 0.0)
+	if h <= 0.001:
+		return Transform3D(Basis.from_scale(Vector3.ZERO), pos)
+	return Transform3D(Basis.from_scale(Vector3(1.0, h * C, 1.0)), pos)
+
+
+func _cap_hue(x: int) -> Color:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 500 + x
+	return COL_TOPSOIL.lightened(0.05).darkened(rng.randf_range(-0.04, 0.10))
+
+
+func _build_cap_multimesh(W: int, C: float) -> void:
+	_cap_mm = MultiMesh.new()
+	_cap_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_cap_mm.use_colors = true
+	var cap_box := BoxMesh.new()
+	cap_box.size = Vector3(DigGridScript.CELL, DigGridScript.CELL, DigGridScript.CELL)
+	_cap_mm.mesh = cap_box
+	_cap_mm.instance_count = W
+	for x in range(W):
+		_cap_mm.set_instance_transform(x, _cap_transform(x))
+		_cap_mm.set_instance_color(x, _cap_hue(x))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "SurfaceLine"
+	mmi.multimesh = _cap_mm
+	mmi.material_override = _toon_vertex_color_material()
+	add_child(mmi)
+
+
+func _update_cap_column(x: int) -> void:
+	_cap_mm.set_instance_transform(x, _cap_transform(x))
+
+
+# ------------------------------------------- surface line props --------
+
+## 2-3 side-on props standing on the surface line: trunk + blob-canopy
+## trees, blob bushes — toon-banded with ink outlines (NatureLoader helpers).
+func _build_surface_props(W: int, C: float) -> void:
+	var root := Node3D.new()
+	root.name = "SurfaceProps"
+	add_child(root)
+	var plan := [[8, "tree"], [40, "bush"], [54, "tree"]]
+	for p in plan:
+		var x: int = p[0]
+		var holder := Node3D.new()
+		holder.name = "Prop_%s_%d" % [p[1], x]
+		holder.position = Vector3((x + 0.5) * C, _cap_h(x) * C, -0.15)
+		root.add_child(holder)
+		if p[1] == "tree":
+			_build_tree(holder)
+		else:
+			_build_bush(holder)
+
+
+func _build_tree(holder: Node3D) -> void:
+	var trunk := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.07
+	cyl.bottom_radius = 0.12
+	cyl.height = 2.4
+	cyl.radial_segments = 10
+	trunk.mesh = cyl
+	trunk.material_override = _flat_toon_material(COL_TRUNK)
+	holder.add_child(trunk)
+	trunk.position = Vector3(0, 1.2, 0)
+	NatureLoader.add_outline(trunk, 0.02)
+	var r := [0.85, 0.6, 0.55]
+	var offs := [Vector3(0, 2.75, 0), Vector3(0.55, 2.25, 0), Vector3(-0.5, 2.35, 0)]
+	for k in range(3):
+		_blob(holder, offs[k], r[k])
+
+
+func _build_bush(holder: Node3D) -> void:
+	var r := [0.55, 0.4, 0.42]
+	var offs := [Vector3(0, 0.42, 0), Vector3(0.42, 0.3, 0), Vector3(-0.38, 0.32, 0)]
+	for k in range(3):
+		_blob(holder, offs[k], r[k])
+
+
+func _blob(parent: Node3D, pos: Vector3, radius: float) -> void:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 24
+	sm.rings = 12
+	mi.mesh = sm
+	mi.material_override = _flat_toon_material(
+		COL_CANOPY.darkened(_noise.get_noise_2d(pos.x, pos.y) * 0.15))
+	parent.add_child(mi)
+	mi.position = pos
+	mi.scale = Vector3.ONE * radius
+	NatureLoader.add_outline(mi, 0.025)
+
+
+## Toon material from a flat color (props; rim kept on — discrete props
+## don't produce the edge-on sliver artifacts the cell boxes did).
+func _flat_toon_material(col: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	NatureLoader.toonify(mat)
+	return mat
 
 
 func _build_grass_multimesh(W: int, C: float) -> void:
@@ -265,7 +563,7 @@ func _build_cave_backdrop(W: int, D: int, C: float) -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_color = COL_CAVE
 	mi.material_override = mat
-	mi.position = Vector3(W * C * 0.5, -D * C * 0.5, 0.8)
+	mi.position = Vector3(W * C * 0.5, -D * C * 0.5, -0.8)
 	add_child(mi)
 
 
@@ -300,24 +598,31 @@ func _rebuild_ink() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var ht := INK_T * 0.5
-	# y = -1 is the sky row: its bottom-neighbour check inks the surface line.
-	for y in range(-1, D):
-		for x in range(W):
-			var open_here: bool = y < 0 or grid.is_open(x, y)
-			if not open_here:
-				continue
-			var left := x * C
-			var right := left + C
-			var top := -y * C
-			var bot := top - C
-			if _solid(x, y - 1):
-				_ink_quad(st, left, top - ht, right, top + ht)
-			if _solid(x, y + 1):
-				_ink_quad(st, left, bot - ht, right, bot + ht)
-			if _solid(x - 1, y):
-				_ink_quad(st, left - ht, bot, left + ht, top)
-			if _solid(x + 1, y):
-				_ink_quad(st, right - ht, bot, right + ht, top)
+	# TURF LINE ONLY. The pixel tiles carry their own rocky tunnel-wall lips,
+	# so underground boundaries get no ink (don't double-outline). The sky
+	# row inks the FLAT surface line where no turf cap rides above it.
+	for x in range(W):
+		if grid.is_open(x, 0):
+			continue
+		if _cap_h(x) > 0.05:
+			continue
+		var left := x * C
+		var right := left + C
+		_ink_quad(st, left, -ht, right, ht)
+	# Undulating surface line: ink rides the cap tops, stepping where the
+	# swell changes (including the drop into a dug-open mouth).
+	for x in range(W):
+		var h := _cap_h(x)
+		if h <= 0.05:
+			continue
+		var left := x * C
+		var right := left + C
+		var top := h * C
+		_ink_quad(st, left, top - ht, right, top + ht)
+		var hn: float = _cap_h(x + 1) if x + 1 < W else 0.0
+		if absf(hn - h) > 0.05:
+			var tn := hn * C
+			_ink_quad(st, right - ht, minf(top, tn), right + ht, maxf(top, tn))
 	# Cutaway frame: the left/right/bottom CUT faces of the block. (The top
 	# edge is the living surface line, already inked above.)
 	_ink_quad(st, -ht, 0.25, ht, -D * C - ht)                 # left cut
@@ -341,15 +646,15 @@ func _ink_quad(st: SurfaceTool, x0: float, y0: float, x1: float, y1: float) -> v
 func _build_environment_and_light() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-28, 18, 0)
-	sun.light_energy = 1.6
+	sun.light_energy = 1.35
 	add_child(sun)
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = COL_SKY          # pale blue sky above the surface
+	env.background_color = COL_SKY_DEEP     # deeper blue beyond the sky band
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.82, 0.78, 0.72)
-	env.ambient_light_energy = 1.0
+	env.ambient_light_color = Color(0.80, 0.76, 0.70)
+	env.ambient_light_energy = 0.85
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -369,15 +674,25 @@ func add_demo_ants(n: int) -> void:
 	runs.sort_custom(func(a, b): return a["len"] > b["len"])
 	for i in range(n):
 		var run: Dictionary = runs[i % runs.size()]
-		_spawn_ant(run, i)
+		var C: float = DigGridScript.CELL
+		_spawn_ant_walker(run["x0"] * C + 0.45, (run["x1"] + 1) * C - 0.45,
+			-(run["y"] + 1) * C, i, false)
 
 
-func _spawn_ant(run: Dictionary, i: int) -> void:
+## Side-profile ants walking the SURFACE LINE (outside the nest mound),
+## riding the stepped terrain height.
+func add_surface_ants(n: int) -> void:
+	if grid == null or n <= 0:
+		return
+	var bands := [[1.5, 12.0], [33.0, 62.5]]
+	for i in range(n):
+		var b: Array = bands[i % bands.size()]
+		_spawn_ant_walker(b[0], b[1], 0.0, i, true)
+
+
+func _spawn_ant_walker(x_min: float, x_max: float, floor_y: float, i: int,
+		on_surface: bool) -> void:
 	var C: float = DigGridScript.CELL
-	var y: int = run["y"]
-	var x_min: float = run["x0"] * C + 0.45
-	var x_max: float = (run["x1"] + 1) * C - 0.45
-	var floor_y := -(y + 1) * C
 
 	if _ant_body_mesh == null:
 		_ant_body_mesh = SphereMesh.new()
@@ -449,6 +764,7 @@ func _spawn_ant(run: Dictionary, i: int) -> void:
 		"dir": 1.0 if i % 2 == 0 else -1.0,
 		"clock": float(i) * 0.7,
 		"floor_y": floor_y,
+		"surface": on_surface,
 	})
 
 
@@ -469,8 +785,10 @@ func _process(delta: float) -> void:
 		var root: Node3D = rig["root"]
 		root.position.x = pos
 		root.rotation.y = 0.0 if rig["dir"] > 0.0 else PI  # head leads
-		root.position.y = rig["floor_y"] \
-			+ 0.015 * absf(sin(clock * ANT_BOB_HZ * 0.5))
+		# Ground line: tunnels ride a flat floor; surface ants follow the
+		# stepped terrain height.
+		var ground_y: float = _cap_top_y(pos) if rig["surface"] else rig["floor_y"]
+		root.position.y = ground_y + 0.015 * absf(sin(clock * ANT_BOB_HZ * 0.5))
 		for leg in rig["legs"]:
 			var pivot: Node3D = leg["pivot"]
 			var base: float = leg["base"]

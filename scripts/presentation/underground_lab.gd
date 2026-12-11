@@ -30,6 +30,7 @@ func _ready() -> void:
 	add_child(view)
 	view.setup(grid)
 	view.add_demo_ants(6)
+	view.add_surface_ants(3)
 
 	_setup_camera()
 	_live_carve_demo()
@@ -54,8 +55,11 @@ func _carve_demo_nest() -> void:
 	grid.chamber(28, 19, 8, 4)                       # granary (right-deep)
 	grid.dig_line(shaft_x, 15, 28, 19)               # shaft -> granary (diagonal)
 
-	# Spoil comes back up: a ridge of mounds spread around the shaft mouth.
-	var anchors := [13, 16, 19, 22, 25, 28, 31]
+	# Spoil comes back up: dumped column by column around the shaft mouth so
+	# the surface reads as one continuous mound, not a comb of spikes.
+	var anchors: Array[int] = []
+	for ax in range(16, 29):
+		anchors.append(ax)
 	var per: float = grid.spoil_total / float(anchors.size())
 	for ax in anchors:
 		grid.deposit_spoil(ax, 0, per)
@@ -75,11 +79,14 @@ func _setup_camera() -> void:
 	var D: float = float(DigGridScript.DEPTH) * C
 	var cam := Camera3D.new()
 	cam.name = "LabCamera"
-	cam.fov = 50.0
-	# Side-on: the cutaway is a picture plane; frame block + mound ridge.
-	var cy := -D * 0.5 + 4.0
-	cam.look_at_from_position(Vector3(W * 0.5, cy, -50.0),
-		Vector3(W * 0.5, cy - 1.0, 0.0))
+	# The cutaway is a picture plane: orthographic side-on, perfectly level.
+	# Camera sits on +Z looking back (-Z) so +X reads RIGHT — from -Z the
+	# cross-section renders mirrored. (Perspective made edge-on box faces at
+	# tunnel walls visible as slivers; ortho removes them.)
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam.size = 41.0   # vertical metres covered: bedrock floor to above mounds
+	cam.look_at_from_position(Vector3(W * 0.5, -D * 0.5 + 3.5, 50.0),
+		Vector3(W * 0.5, -D * 0.5 + 3.5, 0.0))
 	cam.current = true
 	add_child(cam)
 
