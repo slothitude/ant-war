@@ -1,0 +1,45 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/ant_visual.gd" id="1_av"]
+
+[sub_resource type="CapsuleShape3D" id="capsule_shape"]
+radius = 0.2
+height = 0.4
+
+[node name="Ant" type="Node3D"]
+script = ExtResource("1_av")
+
+[node name="BodyRoot" type="Node3D" parent="."]
+
+[node name="Head" type="MeshInstance3D" parent="BodyRoot"]
+
+[node name="Thorax" type="MeshInstance3D" parent="BodyRoot"]
+
+[node name="Abdomen" type="MeshInstance3D" parent="BodyRoot"]
+
+[node name="LegsRoot" type="Node3D" parent="."]
+
+[node name="LegFL" type="Node3D" parent="LegsRoot"]
+
+[node name="LegML" type="Node3D" parent="LegsRoot"]
+
+[node name="LegRL" type="Node3D" parent="LegsRoot"]
+
+[node name="LegFR" type="Node3D" parent="LegsRoot"]
+
+[node name="LegMR" type="Node3D" parent="LegsRoot"]
+
+[node name="LegRR" type="Node3D" parent="LegsRoot"]
+
+[node name="AntennaLeft" type="Node3D" parent="BodyRoot"]
+
+[node name="AntennaRight" type="Node3D" parent="BodyRoot"]
+
+[node name="MandibleLeft" type="Node3D" parent="BodyRoot"]
+
+[node name="MandibleRight" type="Node3D" parent="BodyRoot"]
+
+[node name="CarriedFood" type="Node3D" parent="BodyRoot"]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("capsule_shape")

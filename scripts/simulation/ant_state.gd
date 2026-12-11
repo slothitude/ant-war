@@ -1,0 +1,196 @@
+extends RefCounted
+class_name AntState
+
+## Ant State — Individual ant data container
+## Part of the SIMULATION system
+## Pure data, no Godot node dependencies — runs headless
+
+enum Species {
+	FIRE = 0,
+	CARPENTER = 1,
+	LEAF_CUTTER = 2,
+	ARMY = 3
+}
+
+enum Caste {
+	WORKER = 0,
+	SOLDIER = 1,
+	QUEEN = 2,
+	MALE = 3
+}
+
+enum Task {
+	IDLE = 0,
+	MOVE = 1,
+	FORAGE = 2,
+	BUILD = 3,
+	ATTACK = 4,
+	DEFEND = 5,
+	NURSE = 6,
+	DIG = 7
+}
+
+var id: int = 0
+var species: Species = Species.FIRE
+var caste: Caste = Caste.WORKER
+var position: Vector3 = Vector3.ZERO
+var rotation: Quaternion = Quaternion.IDENTITY
+var velocity: Vector3 = Vector3.ZERO
+var health: float = 100.0
+var max_health: float = 100.0
+var stamina: float = 100.0
+var max_stamina: float = 100.0
+var task: Task = Task.IDLE
+var target: Variant = null  # Vector3 position or entity ID (int)
+var speed: float = 2.0
+var max_speed: float = 3.0
+var acceleration: float = 8.0
+var deceleration: float = 12.0
+var behaviour_state: String = "idle"
+var perception_range: float = 5.0
+var attack_range: float = 0.8
+var is_alive: bool = true
+var age: float = 0.0
+var carry_load: Variant = null  # Resource reference
+var carry_capacity: float = 1.0
+var last_damage_time: float = 0.0
+var colony_id: int = 0
+
+# Species-specific base stats
+static var SPECIES_STATS: Dictionary = {
+	Species.FIRE: {
+		"max_health": 80.0,
+		"max_speed": 4.0,
+		"carry_capacity": 0.8,
+		"attack_damage": 8.0,
+		"perception_range": 6.0
+	},
+	Species.CARPENTER: {
+		"max_health": 120.0,
+		"max_speed": 2.5,
+		"carry_capacity": 1.5,
+		"attack_damage": 12.0,
+		"perception_range": 5.0
+	},
+	Species.LEAF_CUTTER: {
+		"max_health": 90.0,
+		"max_speed": 3.0,
+		"carry_capacity": 2.0,
+		"attack_damage": 6.0,
+		"perception_range": 4.0
+	},
+	Species.ARMY: {
+		"max_health": 70.0,
+		"max_speed": 5.0,
+		"carry_capacity": 0.5,
+		"attack_damage": 15.0,
+		"perception_range": 7.0
+	}
+}
+
+# Caste multipliers
+static var CASTE_MULTIPLIERS: Dictionary = {
+	Caste.WORKER: {"health": 1.0, "speed": 1.0, "damage": 1.0, "carry": 1.0},
+	Caste.SOLDIER: {"health": 2.0, "speed": 0.8, "damage": 2.0, "carry": 0.5},
+	Caste.QUEEN: {"health": 10.0, "speed": 0.3, "damage": 0.5, "carry": 0.0},
+	Caste.MALE: {"health": 0.5, "speed": 1.5, "damage": 0.2, "carry": 0.0}
+}
+
+func _init(p_id: int = 0, p_species: Species = Species.FIRE, p_caste: Caste = Caste.WORKER, p_position: Vector3 = Vector3.ZERO, p_colony_id: int = 0) -> void:
+	id = p_id
+	species = p_species
+	caste = p_caste
+	position = p_position
+	colony_id = p_colony_id
+	_apply_species_caste_stats()
+
+func _apply_species_caste_stats() -> void:
+	var s_stats = SPECIES_STATS[species]
+	var c_mult = CASTE_MULTIPLIERS[caste]
+	
+	max_health = s_stats["max_health"] * c_mult["health"]
+	health = max_health
+	max_speed = s_stats["max_speed"] * c_mult["speed"]
+	speed = max_speed
+	acceleration = max_speed * 3.0
+	deceleration = max_speed * 5.0
+	carry_capacity = s_stats["carry_capacity"] * c_mult["carry"]
+	attack_range = 0.8 * (1.5 if caste == Caste.SOLDIER else 1.0)
+	perception_range = s_stats["perception_range"]
+	max_stamina = 100.0 * c_mult["health"]
+	stamina = max_stamina
+
+func take_damage(amount: float, attacker_id: int = -1) -> bool:
+	if not is_alive:
+		return false
+	health -= amount
+	last_damage_time = 0.0  # Will be set by simulation tick time
+	if health <= 0.0:
+		health = 0.0
+		die()
+		return true
+	return false
+
+func die() -> void:
+	is_alive = false
+	task = Task.IDLE
+	target = null
+	velocity = Vector3.ZERO
+	speed = 0.0
+
+func heal(amount: float) -> void:
+	if not is_alive:
+		return
+	health = min(health + amount, max_health)
+
+func set_task(p_task: Task, p_target: Variant = null) -> bool:
+	if not is_alive:
+		return false
+	task = p_task
+	target = p_target
+	behaviour_state = _task_to_string(p_task)
+	return true
+
+func _task_to_string(t: Task) -> String:
+	match t:
+		Task.IDLE: return "idle"
+		Task.MOVE: return "move"
+		Task.FORAGE: return "forage"
+		Task.BUILD: return "build"
+		Task.ATTACK: return "attack"
+		Task.DEFEND: return "defend"
+		Task.NURSE: return "nurse"
+		Task.DIG: return "dig"
+	return "unknown"
+
+func can_receive_order() -> bool:
+	return is_alive and task != Task.IDLE
+
+func distance_to(point: Vector3) -> float:
+	return position.distance_to(point)
+
+func distance_to_ant(other: AntState) -> float:
+	return position.distance_to(other.position)
+
+func is_in_attack_range(other: AntState) -> bool:
+	return position.distance_to(other.position) <= attack_range + 0.5
+
+func get_attack_damage() -> float:
+	var s_stats = SPECIES_STATS[species]
+	var c_mult = CASTE_MULTIPLIERS[caste]
+	return s_stats["attack_damage"] * c_mult["damage"]
+
+func duplicate() -> AntState:
+	var new_ant = AntState.new(id, species, caste, position, colony_id)
+	new_ant.health = health
+	new_ant.stamina = stamina
+	new_ant.task = task
+	new_ant.target = target
+	new_ant.velocity = velocity
+	new_ant.rotation = rotation
+	new_ant.behaviour_state = behaviour_state
+	new_ant.is_alive = is_alive
+	new_ant.age = age
+	new_ant.carry_load = carry_load
+	new_ant.last_damage_time = last_damage_time
+	return new_ant
