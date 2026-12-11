@@ -101,3 +101,37 @@ Lessons paid for: Godot 4.7 renamed half the 3D API — grep the whole
 codebase for dead names BEFORE launching; Bash cwd resets between tool
 calls — always absolute paths; the stray C:/Users/aaron/.git swallows
 commits from subdirs without their own repo.
+
+## 2026-12-12 — XIII presentation pass (terrain, ink, fauna)
+- **Terrain**: walking_ant_lab now builds a 160x200 m FBM heightfield mesh +
+  trimesh collision from the same `terrain_h()` (analytic ground truth).
+- **Raycast walking**: the ant's body and every foot raycast the live physics
+  scene (`_ray_ground`, capped so foliage never eats feet) — feet climb rocks
+  via NatureLoader trimesh colliders. Sway added: tripod-timed roll/yaw/side
+  shift, one sway per gait cycle.
+- **Real assets**: MegaKit + KayKit glTF scattered via NatureLoader (runtime
+  GLTFDocument — this build makes no .import artifacts). Ground-snap = AABB
+  bottom on terrain height.
+- **XIII look**: all surfaces toon-banded (StandardMaterial3D DIFFUSE_TOON +
+  rim, textures preserved) + inverted-hull black outline twins
+  (xiii_outline.gdshader), width scaled per asset units.
+- **Ant v3**: solid tapering cylinder limbs (femur/tibia) replacing beaded
+  sphere chains, knee/foot balls, cylinder mandibles + mouth, body hairs
+  (sphere-chain speckles), warm red-brown gaster, outlined.
+- **Ground texture**: Blender 5.0.1 headless bake (tools/bake_ground_texture.py,
+  EMIT bake, 2048²) -> assets/ground/ground_soil.png, UV-mapped 1:1 over the
+  terrain. Regenerate: blender --background --factory-startup --python
+  tools/bake_ground_texture.py
+- **Creature lab** (agent lane): creature_lab.tscn — procedural beetle
+  (tripod, domed elytra) + spider (tetrapod, high-arched knees), same kernel
+  laws. 3 captures verified.
+- **Fauna inventory** (agent lane): EverythingLibrary FBX loads at runtime via
+  FBXDocument (ufbx is compiled into this Godot build; no addon exists to
+  install). 187 creatures incl. FireAnt, BlackAnt, stag beetles, tarantula,
+  black widow, scorpions, mantis, snails, frogs, lizards. Static meshes, NO
+  rigs — per-creature AABBs known (recipe: .tmp-animals-probe4.gd, untracked).
+- **Licensing caveat**: none of the 3 packs shipped license files — binaries
+  gitignored until owner confirms terms (assets/LICENSES-PENDING.md).
+- **Regression**: test_m1 + test_m1_sel suites green (0 FAIL/ERROR) after the
+  presentation pass. New files: nature_loader.gd, walking_ant_lab.*, 
+  creature_lab.*, xiii_outline.gdshader, tools/bake_ground_texture.py.
