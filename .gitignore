@@ -1,3 +1,8 @@
 .godot/
 *.tmp
 *.log
+# Third-party asset packs — binaries stay out of git until license/
+# attribution files exist in-repo (survey 12-12: none shipped in the zips).
+/assets/megakit/
+/assets/kaykit/
+/assets/animals/
