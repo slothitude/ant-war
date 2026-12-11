@@ -1,0 +1,450 @@
+00:02.312  blend            | Read blend: "C:\Users\aaron\Desktop\ants\assets\animals\EverythingLibrary_Animals_002.blend"
+BlenderMCP addon registered
+Add-on not loaded: "blendercode", cause: No module named 'blendercode'
+=== BLEND FILE: C:/Users/aaron/Desktop/ants/assets/animals/EverythingLibrary_Animals_002.blend
+objects: 434
+mesh objects: 243 armatures: 0
+mesh data: 243 materials: 12 actions: 0
+
+=== ALL OBJECTS (name, type) ===
+Aardvark                                 EMPTY     
+AddraGazelle                             EMPTY     
+AlderLeafBeetle                          EMPTY     
+Alligator                                EMPTY     
+Alpaca                                   EMPTY     
+alt1                                     MESH       verts=563
+alt1.001                                 EMPTY     
+alt1.002                                 MESH       verts=2178
+alt1.003                                 MESH       verts=531
+alt1.004                                 MESH       verts=321
+alt1.005                                 MESH       verts=232
+alt1.006                                 EMPTY     
+alt2                                     MESH       verts=563
+alt2.001                                 EMPTY     
+alt2.002                                 MESH       verts=506
+alt2.003                                 MESH       verts=314
+alt2.004                                 MESH       verts=69
+alt2.005                                 EMPTY     
+alt3                                     MESH       verts=78
+alt3.001                                 EMPTY     
+alt339                                   MESH       verts=133
+alt340                                   MESH       verts=485
+alt341                                   MESH       verts=109
+alt342                                   MESH       verts=120
+alt343                                   MESH       verts=133
+alt344                                   MESH       verts=485
+alt345                                   MESH       verts=392
+alt346                                   MESH       verts=253
+alt347                                   MESH       verts=257
+alt348                                   MESH       verts=392
+alt349                                   MESH       verts=166
+alt350                                   MESH       verts=87
+alt351                                   MESH       verts=257
+alt352                                   MESH       verts=328
+alt353                                   MESH       verts=1130
+alt354                                   MESH       verts=1360
+alt355                                   MESH       verts=1979
+alt356                                   MESH       verts=2178
+alt358                                   MESH       verts=1816
+alt359                                   MESH       verts=362
+alt4                                     MESH       verts=122
+alt5                                     MESH       verts=155
+alt572                                   MESH       verts=771
+alt573                                   MESH       verts=548
+alt574                                   MESH       verts=487
+alt575                                   MESH       verts=514
+alt576                                   MESH       verts=487
+alt577                                   MESH       verts=514
+alt578                                   MESH       verts=631
+alt579                                   MESH       verts=597
+alt580                                   MESH       verts=597
+alt581                                   MESH       verts=631
+alt582                                   MESH       verts=627
+alt583                                   MESH       verts=631
+alt584                                   MESH       verts=771
+alt585                                   MESH       verts=548
+alt586                                   MESH       verts=683
+alt587                                   MESH       verts=683
+alt588                                   MESH       verts=525
+alt589                                   MESH       verts=534
+alt590                                   MESH       verts=525
+alt591                                   MESH       verts=534
+alt592                                   MESH       verts=525
+alt593                                   MESH       verts=534
+alt594                                   MESH       verts=662
+alt595                                   MESH       verts=680
+alt596                                   MESH       verts=863
+alt597                                   MESH       verts=681
+alt598                                   MESH       verts=597
+alt599                                   MESH       verts=547
+alt6                                     MESH       verts=402
+alt600                                   MESH       verts=666
+alt601                                   MESH       verts=666
+alt602                                   MESH       verts=925
+alt603                                   MESH       verts=925
+alt604                                   MESH       verts=662
+alt605                                   MESH       verts=642
+alt606                                   MESH       verts=707
+alt607                                   MESH       verts=605
+alt608                                   MESH       verts=829
+alt609                                   MESH       verts=645
+alt610                                   MESH       verts=823
+alt611                                   MESH       verts=728
+alt612                                   MESH       verts=571
+alt613                                   MESH       verts=581
+alt614                                   MESH       verts=487
+alt615                                   MESH       verts=486
+Amphibians                               EMPTY     
+AnimalParts                              EMPTY     
+Animals                                  EMPTY     
+ANIMALS                                  EMPTY     
+Anteater                                 EMPTY     
+Arachnids                                EMPTY     
+ArcticFox                                EMPTY     
+ArcticHare                               EMPTY     
+ArcticTern                               EMPTY     
+ArcticWolf                               EMPTY     
+Armadillo                                EMPTY     
+BabyPenguin                              EMPTY     
+BabySeal                                 EMPTY     
+base                                     MESH       verts=703
+base.001                                 MESH       verts=616
+base.002                                 MESH       verts=520
+base.003                                 MESH       verts=392
+base.004                                 MESH       verts=746
+base.005                                 MESH       verts=488
+base.006                                 MESH       verts=421
+base.007                                 MESH       verts=569
+base.008                                 MESH       verts=493
+base.009                                 MESH       verts=452
+base.010                                 MESH       verts=567
+base.011                                 MESH       verts=457
+base.012                                 MESH       verts=362
+base.013                                 MESH       verts=746
+base.014                                 MESH       verts=505
+base.015                                 MESH       verts=616
+base.016                                 MESH       verts=2012
+base.017                                 MESH       verts=2214
+base.018                                 MESH       verts=306
+base.019                                 MESH       verts=213
+base.020                                 MESH       verts=614
+base.021                                 MESH       verts=616
+base.022                                 MESH       verts=617
+base.023                                 MESH       verts=614
+base.024                                 MESH       verts=658
+base.025                                 MESH       verts=557
+base.026                                 MESH       verts=583
+base.027                                 MESH       verts=654
+base.028                                 MESH       verts=776
+base.029                                 MESH       verts=830
+base.030                                 MESH       verts=629
+base.031                                 MESH       verts=698
+base.032                                 MESH       verts=683
+base.033                                 MESH       verts=717
+base.034                                 MESH       verts=544
+base.035                                 MESH       verts=465
+base.036                                 MESH       verts=479
+base.037                                 MESH       verts=778
+base.038                                 MESH       verts=662
+base.039                                 MESH       verts=709
+base.040                                 MESH       verts=597
+base.041                                 MESH       verts=532
+base.042                                 MESH       verts=535
+base.043                                 MESH       verts=656
+base.044                                 MESH       verts=557
+base.045                                 MESH       verts=685
+base.046                                 MESH       verts=654
+base.047                                 MESH       verts=545
+base.048                                 MESH       verts=622
+base.049                                 MESH       verts=583
+base.050                                 MESH       verts=641
+base.051                                 MESH       verts=658
+base.052                                 MESH       verts=614
+base.053                                 MESH       verts=820
+base.054                                 MESH       verts=655
+base.055                                 MESH       verts=671
+base.056                                 MESH       verts=688
+base.057                                 MESH       verts=654
+base.058                                 MESH       verts=568
+base.059                                 MESH       verts=621
+base.060                                 MESH       verts=636
+base.061                                 MESH       verts=835
+base.062                                 MESH       verts=654
+base.063                                 MESH       verts=699
+base.064                                 MESH       verts=586
+base.065                                 MESH       verts=533
+base.066                                 MESH       verts=675
+base.067                                 MESH       verts=676
+base.068                                 MESH       verts=693
+base.069                                 MESH       verts=642
+base.070                                 MESH       verts=818
+base.071                                 MESH       verts=539
+base.072                                 MESH       verts=556
+base.073                                 MESH       verts=586
+base.074                                 MESH       verts=516
+base.075                                 MESH       verts=697
+base.076                                 MESH       verts=703
+base.077                                 MESH       verts=681
+base.078                                 MESH       verts=625
+base.079                                 MESH       verts=603
+base.080                                 MESH       verts=492
+base.081                                 MESH       verts=538
+base.082                                 MESH       verts=863
+base.083                                 MESH       verts=654
+base.084                                 MESH       verts=479
+base.085                                 MESH       verts=654
+base.086                                 MESH       verts=735
+base.087                                 MESH       verts=528
+base.088                                 MESH       verts=426
+base.089                                 MESH       verts=375
+base.090                                 MESH       verts=375
+base.091                                 MESH       verts=591
+base.092                                 MESH       verts=660
+base.093                                 MESH       verts=502
+base.094                                 MESH       verts=572
+base.095                                 MESH       verts=386
+base.096                                 MESH       verts=608
+base.097                                 MESH       verts=435
+base.098                                 MESH       verts=418
+base.099                                 MESH       verts=455
+base.100                                 MESH       verts=750
+base.101                                 MESH       verts=734
+base.102                                 MESH       verts=775
+base.103                                 MESH       verts=237
+base.104                                 MESH       verts=277
+base.105                                 MESH       verts=772
+base.106                                 MESH       verts=772
+base.107                                 MESH       verts=786
+base.108                                 MESH       verts=420
+base.109                                 MESH       verts=754
+base.110                                 MESH       verts=414
+base.111                                 MESH       verts=746
+base.112                                 MESH       verts=734
+base.113                                 MESH       verts=710
+base.114                                 MESH       verts=572
+base.115                                 MESH       verts=538
+base.116                                 MESH       verts=536
+base.117                                 MESH       verts=554
+base.118                                 MESH       verts=598
+base.119                                 MESH       verts=606
+base.120                                 MESH       verts=749
+base.121                                 MESH       verts=772
+base.122                                 MESH       verts=576
+base.123                                 MESH       verts=382
+base.124                                 MESH       verts=577
+base.125                                 MESH       verts=578
+base.126                                 MESH       verts=398
+base.127                                 MESH       verts=380
+base.128                                 MESH       verts=398
+base.129                                 MESH       verts=716
+base.130                                 MESH       verts=651
+base.131                                 MESH       verts=436
+base.132                                 MESH       verts=581
+base.133                                 MESH       verts=431
+base.134                                 MESH       verts=766
+base.135                                 MESH       verts=513
+base.136                                 MESH       verts=364
+base.137                                 MESH       verts=391
+base.138                                 MESH       verts=652
+base.139                                 MESH       verts=391
+base.140                                 MESH       verts=414
+base.141                                 MESH       verts=746
+base.142                                 MESH       verts=791
+base.143                                 MESH       verts=611
+Batto                                    EMPTY     
+Bee                                      EMPTY     
+Bel                                      EMPTY     
+BighornSheep                             EMPTY     
+Birds                                    EMPTY     
+BirdsUpright                             EMPTY     
+Bison                                    EMPTY     
+BlackAnt                                 EMPTY     
+BlackBear                                EMPTY     
+Blackbuck                                EMPTY     
+BlackFeather                             EMPTY     
+BlackHorse                               EMPTY     
+BlackPanther                             EMPTY     
+BlackSquirrel                            EMPTY     
+BlackWidow                               EMPTY     
+BlueFly                                  EMPTY     
+BlueMorphoButterfly                      EMPTY     
+Boar                                     EMPTY     
+Bobcat                                   EMPTY     
+BrokenBrain                              MESH       verts=2713
+BrownBear                                EMPTY     
+BrownCow                                 EMPTY     
+Camel                                    EMPTY     
+Camera                                   CAMERA    
+Caribou                                  EMPTY     
+Cat                                      EMPTY     
+Caterpillar                              EMPTY     
+Centipede                                EMPTY     
+Chameleon                                EMPTY     
+Cheetah                                  EMPTY     
+ChestnutHorse                            EMPTY     
+Chicken                                  EMPTY     
+Chimpanzee                               EMPTY     
+Cicada                                   EMPTY     
+Condor                                   EMPTY     
+CoralSnake                               EMPTY     
+CowboyBeetle                             EMPTY     
+Coyote                                   EMPTY     
+Crane                                    EMPTY     
+Cricket                                  EMPTY     
+Crocodile                                EMPTY     
+Crow                                     EMPTY     
+Curow                                    EMPTY     
+DblSided                                 MESH       verts=1272
+DblSided.001                             MESH       verts=40
+DeathStalkerScorpion                     EMPTY     
+Deer                                     EMPTY     
+Dobermann                                EMPTY     
+Donkey                                   EMPTY     
+Dove                                     EMPTY     
+Dragonfly                                EMPTY     
+DrosophilaMelanogaster                   EMPTY     
+Eagle                                    EMPTY     
+Earthworm                                EMPTY     
+Elephant                                 EMPTY     
+EmperorScorpion                          EMPTY     
+Entraine                                 EMPTY     
+EyeBall                                  EMPTY     
+eyes                                     MESH       verts=72
+eyes.001                                 MESH       verts=493
+eyes.002                                 MESH       verts=832
+eyes.003                                 MESH       verts=694
+eyes.004                                 MESH       verts=635
+eyes.005                                 MESH       verts=72
+eyes.006                                 MESH       verts=72
+Falcon                                   EMPTY     
+FireAnt                                  EMPTY     
+Firefly                                  EMPTY     
+FlyingInsects                            EMPTY     
+Gecko                                    EMPTY     
+Gemsbok                                  EMPTY     
+Giraffe                                  EMPTY     
+Goat                                     EMPTY     
+GoldenStagBeetle                         EMPTY     
+Goose                                    EMPTY     
+Gorilla                                  EMPTY     
+Grackle                                  EMPTY     
+Grasshopper                              EMPTY     
+GrayHorse                                EMPTY     
+GraySquirrel                             EMPTY     
+GrayWolf                                 EMPTY     
+GreenFrog                                MESH       verts=569
+GreenIguana                              EMPTY     
+Greyhound                                EMPTY     
+GroundedCrow                             EMPTY     
+GroundedPigeon                           EMPTY     
+Gull                                     EMPTY     
+HarbourSeal                              EMPTY     
+Hare                                     EMPTY     
+Hedgehog                                 EMPTY     
+Hippo                                    EMPTY     
+HolsteinCow                              EMPTY     
+Hummingbird                              EMPTY     
+Hyena                                    EMPTY     
+Ibex                                     EMPTY     
+Imaginary                                EMPTY     
+Insects                                  EMPTY     
+KitFox                                   EMPTY     
+KoalaBear                                EMPTY     
+KomodoDragon                             EMPTY     
+LabradorPuppy                            EMPTY     
+Ladybug                                  EMPTY     
+Light                                    LIGHT     
+light                                    EMPTY     
+light.001                                MESH       verts=33
+Lion                                     EMPTY     
+Llama                                    EMPTY     
+Mallard                                  EMPTY     
+Mandrill                                 EMPTY     
+Marmot                                   EMPTY     
+Megaloceros                              EMPTY     
+MidnightDeer                             EMPTY     
+Millipede                                EMPTY     
+MockerSwallowtailButterfly               EMPTY     
+MonarchButterfly                         EMPTY     
+Moose                                    EMPTY     
+Mosquito                                 EMPTY     
+Moth                                     EMPTY     
+MountainLion                             EMPTY     
+Mouse                                    EMPTY     
+Muskox                                   EMPTY     
+Okapi                                    EMPTY     
+Opossum                                  EMPTY     
+Orangutan                                EMPTY     
+Oryx                                     EMPTY     
+Ostrich                                  EMPTY     
+Otter                                    EMPTY     
+PalominoHorse                            EMPTY     
+Panda                                    EMPTY     
+Peacock                                  EMPTY     
+PekinDuck                                EMPTY     
+Penguin                                  EMPTY     
+Pig                                      EMPTY     
+Pigeon                                   EMPTY     
+Plane                                    MESH       verts=1089
+PolarBear                                EMPTY     
+Poodle                                   EMPTY     
+PrayingMantis                            EMPTY     
+Pronghorn                                EMPTY     
+Ptarmigan                                EMPTY     
+Rabbit                                   EMPTY     
+Raccoon                                  EMPTY     
+Rat                                      EMPTY     
+Rattlesnake                              EMPTY     
+RedBloodCell                             MESH       verts=226
+RedEyedTreeFrog                          MESH       verts=815
+RedFox                                   EMPTY     
+RedPanda                                 EMPTY     
+RedSquirrel                              EMPTY     
+Reptiles                                 EMPTY     
+Rhino                                    EMPTY     
+Roach                                    EMPTY     
+RockIguana                               EMPTY     
+RockyMountainElk                         EMPTY     
+SableAntelope                            EMPTY     
+Sheep                                    EMPTY     
+Skeleton                                 EMPTY     
+Skunk                                    EMPTY     
+Sloth                                    EMPTY     
+Snail                                    EMPTY     
+SnowLeopard                              EMPTY     
+SnowyOwl                                 EMPTY     
+SpruceBeetle                             EMPTY     
+StagBeetle                               EMPTY     
+Swallow                                  EMPTY     
+Swan                                     EMPTY     
+Tarantula                                EMPTY     
+Tiger                                    EMPTY     
+Toad                                     MESH       verts=649
+Tooth                                    EMPTY     
+Tortoise                                 EMPTY     
+transp                                   MESH       verts=20
+transp.001                               MESH       verts=55
+transp.002                               MESH       verts=55
+transp.003                               MESH       verts=55
+transp.004                               MESH       verts=24
+Turd                                     MESH       verts=434
+Turkey                                   EMPTY     
+Unicorn                                  EMPTY     
+VampireBat                               EMPTY     
+Vulture                                  EMPTY     
+Walrus                                   EMPTY     
+WhiteCow                                 EMPTY     
+WhiteFeather                             EMPTY     
+WhiteTiger                               EMPTY     
+WildDuck                                 EMPTY     
+Wildebeest                               EMPTY     
+WildHorse                                EMPTY     
+WoolyMammoth                             EMPTY     
+Zebra                                    EMPTY     
+
+=== COLLECTIONS ===
+Animals -> 431 objects
+BlenderMCP addon unregistered
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit

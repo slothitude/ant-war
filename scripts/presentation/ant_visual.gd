@@ -1,14 +1,21 @@
 extends Node3D
 class_name AntVisual
 
-## Ant Visual — the kernel ant: sphere-chain body + limbs, translated from
-## the proven walking-ant kernel (qwen4/.tmp-minproj/ant_min.gd, 12-11).
+## Ant Visual — the kernel ant: body + limbs, translated from the proven
+## walking-ant kernel (qwen4/.tmp-minproj/ant_min.gd, 12-11), XIII pass 12-12:
+## toon-banded materials, inverted-hull ink outlines, solid cylinder limbs,
+## mandibles + mouth, body hairs, tripod sway.
 ## PRESENTATION only: a pure projection of an AntState. The node follows its
 ## ant every frame via update_from_simulation(); no simulation state lives
-## here. Spheres need no orientation, so nothing can misalign (kernel law).
+## here. Limb segments are aim-locked local cylinders under animated pivots,
+## so nothing can misalign (kernel law).
 
 const MODEL_SCALE := 0.3          # kernel rig is ~5 m long; game ants ~1.6 m
 const KERNEL_GROUND_Y := -0.55    # kernel: feet touch this local y
+
+# Sway: tripod weight exchange rocks the body above the planted legs.
+const SWAY_ROLL := 0.09
+const SWAY_SIDE := 0.05
 
 # Per-species shell tint (CARPENTER keeps the kernel's near-black shell)
 const SPECIES_SHELL := {
@@ -51,6 +58,7 @@ func _build_rig() -> void:
 func _build_body(parent: Node3D) -> void:
 	var shell := _shell_material()
 	var eye := _material(Color(0.02, 0.02, 0.02), 0.05)
+	var hair := _material(Color(0.35, 0.18, 0.08), 0.8)
 
 	_ellipsoid(parent, "Abdomen", Vector3(0, 0.42, -1.35), Vector3(0.62, 0.55, 1.25), shell)
 	_ellipsoid(parent, "Petiole", Vector3(0, 0.3, -0.15), Vector3(0.16, 0.18, 0.28), shell)
@@ -61,6 +69,28 @@ func _build_body(parent: Node3D) -> void:
 		# antennae: two tapering chains per side, elbow up-forward
 		_chain(parent, Vector3(s * 0.16, 0.62, 2.05), Vector3(s * 0.4, 1.15, 2.5), 0.05, 6, shell, 0.45)
 		_chain(parent, Vector3(s * 0.4, 1.15, 2.5), Vector3(s * 0.5, 1.05, 3.1), 0.03, 5, shell, 0.5)
+		# mandibles: solid tapering pincers curving forward-inward; the mouth
+		# ball sits tucked between the tips
+		_limb(parent, Vector3(s * 0.18, 0.3, 2.12), Vector3(s * 0.26, 0.2, 2.5), 0.014, 0.024)
+		_limb(parent, Vector3(s * 0.26, 0.2, 2.5), Vector3(s * 0.06, 0.16, 2.72), 0.004, 0.013)
+	_ellipsoid(parent, "Mouth", Vector3(0, 0.22, 2.55), Vector3(0.1, 0.08, 0.1), eye)
+	_build_hairs(parent, hair)
+
+func _build_hairs(parent: Node3D, mat: Material) -> void:
+	# body hairs: fine speckle chains breaking up the silhouette (game-lite:
+	# 8 per side — the lab's full coat is too many meshes for 40 ants)
+	var hairs := [
+		[Vector3(0.3, 0.62, -1.7), Vector3(0.5, 0.84, -1.92)],
+		[Vector3(0.42, 0.5, -1.45), Vector3(0.64, 0.64, -1.6)],
+		[Vector3(0.44, 0.32, -1.1), Vector3(0.68, 0.4, -1.2)],
+		[Vector3(0.14, 0.6, 0.5), Vector3(0.22, 0.86, 0.38)],
+		[Vector3(0.22, 0.55, 0.85), Vector3(0.36, 0.78, 0.8)],
+		[Vector3(0.16, 0.55, 1.95), Vector3(0.26, 0.78, 2.0)],
+	]
+	for h in hairs:
+		_chain(parent, h[0], h[1], 0.014, 4, mat, 0.3)
+		_chain(parent, Vector3(-h[0].x, h[0].y, h[0].z),
+			Vector3(-h[1].x, h[1].y, h[1].z), 0.014, 4, mat, 0.3)
 
 func _build_legs(parent: Node3D) -> void:
 	var shell := _shell_material()
@@ -76,8 +106,9 @@ func _build_legs(parent: Node3D) -> void:
 
 func _build_leg(parent: Node3D, mat: Material, side: float, i: int,
 		az: float, fwd: float, phase: float) -> void:
-	# hip pivot at the thorax side; knee pivot at the joint; chains fill the
-	# segments. Animating the pivots animates the whole limb.
+	# hip pivot at the thorax side; knee pivot at the joint; solid cylinders
+	# fill the segments (locked to the pivots' local space, so pivot rotation
+	# animates the whole limb — kernel law).
 	var hip := Node3D.new()
 	hip.name = "Hip%d%d" % [int(side), i]
 	hip.position = Vector3(side * 0.22, 0.18, az + fwd * 0.2)
@@ -87,12 +118,15 @@ func _build_leg(parent: Node3D, mat: Material, side: float, i: int,
 	var knee_local := Vector3(side * 0.5, 0.42, fwd * 0.15)
 	var foot_local := Vector3(side * 0.6, -0.73, fwd * 0.4)
 
-	_chain(hip, Vector3.ZERO, knee_local, 0.09, 6, mat, 0.5)
+	_limb(hip, Vector3.ZERO, knee_local, 0.05, 0.028)
 	var knee := Node3D.new()
 	knee.name = "Knee"
 	knee.position = knee_local
 	hip.add_child(knee)
-	_chain(knee, Vector3.ZERO, foot_local - knee_local, 0.075, 8, mat, 0.4)
+	# knee ball covers the joint; foot ball ends the tibia
+	_ball(knee, Vector3.ZERO, 0.055, mat)
+	_limb(knee, Vector3.ZERO, foot_local - knee_local, 0.03, 0.006)
+	_ball(knee, foot_local - knee_local, 0.03, mat)
 
 	_legs.append({"hip": hip, "knee": knee, "side": side, "phase": phase})
 
@@ -112,15 +146,18 @@ func update_from_simulation(ant: Object, delta: float) -> void:
 
 	# Tripod gait, kernel law: hip sweeps forward/back, knee flexes as the
 	# leg lifts. Rate and amplitude ride the ant's speed; idle ants settle
-	# into the neutral pose.
+	# into the neutral pose. Sway rides the same clock (one sway per cycle).
 	var drive := clampf(speed / 1.0, 0.0, 1.0)
 	_gait_t += delta * 9.0 * clampf(speed / 2.0, 0.0, 2.0)
 	var swing_amount := 0.22 * drive
+	var sway := sin(_gait_t * 4.5)
 	for L in _legs:
 		var wave := sin(_gait_t * 9.0 + L["phase"])
 		L["hip"].rotation.y = L["side"] * -0.15 + wave * swing_amount * L["side"]
 		L["knee"].rotation.x = -0.25 - 0.18 * maxf(wave, 0.0) * drive
 	_body.position.y = 0.02 * absf(sin(_gait_t * 4.5)) * drive
+	_body.position.x = sway * SWAY_SIDE * drive
+	_body.rotation.z = sway * SWAY_ROLL * drive
 
 static func _sphere_mesh(radius: float) -> SphereMesh:
 	var key := snappedf(radius, 0.0001)
@@ -140,6 +177,7 @@ static func _material(albedo: Color, roughness: float = 0.35) -> StandardMateria
 		m.albedo_color = albedo
 		m.roughness = roughness
 		m.metallic = 0.0
+		NatureLoader.toonify(m)   # XIII: banded toon + rim on everything
 		_mat_cache[key] = m
 	return _mat_cache[key]
 
@@ -155,6 +193,39 @@ func _ellipsoid(parent: Node3D, node_name: String, pos: Vector3, s: Vector3,
 	mi.position = pos
 	mi.scale = s   # Godot-frame scales, per the kernel
 	parent.add_child(mi)
+	NatureLoader.add_outline(mi, 0.012)
+
+## Solid tapered limb segment: unit cylinder aimed from→to in the pivot's
+## local space (set once at build; pivot animation carries it).
+func _limb(parent: Node3D, from_pos: Vector3, to_pos: Vector3, r0: float,
+		r1: float) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r0
+	cm.bottom_radius = r1
+	cm.height = 1.0
+	cm.radial_segments = 10
+	mi.mesh = cm
+	mi.material_override = _shell_material()
+	parent.add_child(mi)
+	var dir := to_pos - from_pos
+	var length := maxf(dir.length(), 0.001)
+	dir /= length
+	var ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+	var xa := ref.cross(dir).normalized()
+	var za := dir.cross(xa).normalized()
+	mi.transform = Transform3D(Basis(xa, dir, za), (from_pos + to_pos) * 0.5)
+	mi.scale = Vector3(1, length, 1)
+	NatureLoader.add_outline(mi, 0.006)
+
+func _ball(parent: Node3D, at: Vector3, radius: float,
+		mat: Material = null) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _sphere_mesh(radius)
+	mi.material_override = mat if mat else _shell_material()
+	mi.position = at
+	parent.add_child(mi)
+	NatureLoader.add_outline(mi, 0.008)
 
 func _chain(parent: Node3D, from_pos: Vector3, to_pos: Vector3, radius: float,
 		count: int, mat: Material, taper_factor: float) -> void:

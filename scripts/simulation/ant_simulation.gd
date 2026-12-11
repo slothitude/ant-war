@@ -21,6 +21,12 @@ var spatial_grid: Dictionary = {}
 var world_bounds: Rect2 = Rect2(-100, -100, 200, 200)
 var simulation_time: float = 0.0
 
+# M2 economy registries
+var colonies: Dictionary = {}        # colony_id -> Colony
+var food_sources: Dictionary = {}    # source_id -> FoodSource
+var next_colony_id: int = 1
+var next_food_source_id: int = 1
+
 # Staggered thinking: only 1/N ants think per tick
 var think_stagger: int = 20
 var think_counter: int = 0
@@ -73,6 +79,12 @@ func _simulation_tick(delta: float) -> void:
 		# Clamp to world bounds
 		_clamp_to_bounds(ant)
 
+	# Colony economy: queen gate + brood lifecycle, one real tick each (M2)
+	for colony in colonies.values():
+		if colony.queen != null:
+			colony.queen.tick(delta, colony)
+		colony.tick_brood(delta, self)
+
 func _execute_task(ant: AntState, delta: float) -> void:
 	match ant.task:
 		AntState.Task.MOVE:
@@ -124,16 +136,84 @@ func _task_move(ant: AntState, delta: float) -> void:
 				var target_rot = Quaternion(Vector3.UP, ant.velocity.angle_to(Vector3.FORWARD))
 				ant.rotation = ant.rotation.slerp(target_rot, 10.0 * delta)
 
+## Forage FSM (M2): SEEK_SOURCE -> COLLECT -> RETURN -> DEPOSIT, then loop.
+## COLLECT and DEPOSIT are instant data-layer transitions, so the ant only
+## ever occupies SEEK_SOURCE or RETURN between ticks.
+## Decision law: candidates (usable food sources) are built from observed
+## world state; nearest source wins; no candidates keeps the previous phase
+## (sub-floor) instead of guessing a wander.
 func _task_forage(ant: AntState, delta: float) -> void:
-	# Simplified: wander until finding food, then return
-	if ant.target is Vector3:
-		_task_move(ant, delta)
-	else:
-		# Random wander
-		if randf() < 0.02:
-			var wander_target = ant.position + Vector3(randf_range(-10, 10), 0, randf_range(-10, 10))
-			ant.target = wander_target
-			ant.task = AntState.Task.MOVE
+	var colony = colonies.get(ant.colony_id)
+	if colony == null:
+		# No colony to feed — the forage loop cannot run.
+		ant.task = AntState.Task.IDLE
+		ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+		return
+	match ant.forage_phase:
+		AntState.ForagePhase.SEEK_SOURCE:
+			_forage_seek(ant, colony, delta)
+		AntState.ForagePhase.RETURN:
+			_forage_return(ant, colony, delta)
+		_:
+			# COLLECT/DEPOSIT never linger; reset to seeking.
+			ant.forage_phase = AntState.ForagePhase.SEEK_SOURCE
+
+func _forage_seek(ant: AntState, colony, delta: float) -> void:
+	# Closed-enum candidates: every usable source the colony knows (M2 =
+	# all registered sources; M3 adds pheromone/perception discovery).
+	var best_id := -1
+	var best_dist := INF
+	for source in food_sources.values():
+		if not source.is_usable():
+			continue
+		var d = ant.position.distance_to(source.position)
+		if d < best_dist:
+			best_dist = d
+			best_id = source.id
+	if best_id < 0:
+		# Sub-floor: no candidates — keep phase, stand still.
+		ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+		return
+	ant.food_source_id = best_id
+	var source: FoodSource = food_sources[best_id]
+	if _seek_point(ant, source.position, delta, 0.5):
+		# COLLECT (instant): take up to carry capacity from the source.
+		var taken: float = source.take(ant.carry_capacity)
+		ant.carry_food = taken
+		if taken <= 0.0:
+			ant.forage_phase = AntState.ForagePhase.SEEK_SOURCE  # source died mid-trip
+		else:
+			ant.forage_phase = AntState.ForagePhase.RETURN
+
+func _forage_return(ant: AntState, colony, delta: float) -> void:
+	# The granary door is the colony's nest — single source of truth.
+	if _seek_point(ant, colony.nest_position, delta, 0.5):
+		# DEPOSIT (instant): pour the load into the colony granary.
+		colony.granary.deposit(ant.carry_food)
+		ant.carry_food = 0.0
+		ant.food_source_id = -1
+		ant.forage_phase = AntState.ForagePhase.SEEK_SOURCE
+
+## Seek steering shared by the forage phases. Returns true on arrival.
+## Same steering math as _task_move, but leaves task/phase ownership to the caller.
+func _seek_point(ant: AntState, target_pos: Vector3, delta: float, arrive_radius: float) -> bool:
+	var to_target = target_pos - ant.position
+	to_target.y = 0
+	var dist = to_target.length()
+	if dist <= arrive_radius:
+		ant.velocity = Vector3.ZERO
+		return true
+	var desired_speed = ant.max_speed
+	if dist < 2.0:
+		desired_speed *= dist / 2.0  # Slow down on approach
+	var desired_vel = to_target.normalized() * desired_speed
+	var steer = desired_vel - ant.velocity
+	steer = steer.limit_length(ant.acceleration * delta)
+	ant.velocity += steer
+	if ant.velocity.length() > 0.01:
+		var target_rot = Quaternion(Vector3.UP, ant.velocity.angle_to(Vector3.FORWARD))
+		ant.rotation = ant.rotation.slerp(target_rot, 10.0 * delta)
+	return false
 
 func _task_attack(ant: AntState, delta: float) -> void:
 	if ant.target is int:
@@ -265,6 +345,49 @@ func order_attack(attacker_id: int, target_id: int) -> bool:
 			ant.set_task(AntState.Task.ATTACK, target_id)
 			return true
 	return false
+
+## Assign a FORAGE order; the ant enters the forage FSM at SEEK_SOURCE.
+func order_forage(ant_id: int) -> bool:
+	if ants.has(ant_id):
+		var ant = ants[ant_id]
+		if ant.is_alive:
+			ant.set_task(AntState.Task.FORAGE)
+			ant.forage_phase = AntState.ForagePhase.SEEK_SOURCE
+			return true
+	return false
+
+## Register a colony: granary + queen (as a real AntState entity at the nest).
+func add_colony(nest_position: Vector3, starting_food: float = 0.0, granary_capacity: float = 500.0) -> Colony:
+	var cid: int = next_colony_id
+	next_colony_id += 1
+	var colony := Colony.new(cid, nest_position, granary_capacity, starting_food)
+	colony.sim = self
+	colony.queen = Queen.new()
+	colony.queen_ant = spawn_ant(AntState.Species.FIRE, AntState.Caste.QUEEN, nest_position, cid)
+	colonies[cid] = colony
+	return colony
+
+## Register a world food source (seeds etc. — data only; visuals are a projection).
+func add_food_source(position: Vector3, amount: float, kind: String = "seed") -> FoodSource:
+	var source := FoodSource.new(next_food_source_id, position, amount, kind)
+	next_food_source_id += 1
+	food_sources[source.id] = source
+	return source
+
+## M2 LAW spawn path — the ONLY way the colony produces an adult.
+## Asserts in code that the granary debit covers the caste's egg cost.
+func spawn_paid_ant(colony, caste: int, species: int, position: Vector3, paid_food: float) -> AntState:
+	var cost: float = colony.egg_cost(caste)
+	assert(paid_food >= cost - 0.0001, "M2 LAW: colony spawned an ant that food did not pay for")
+	if paid_food < cost - 0.0001:
+		return null  # belt + braces if asserts are stripped
+	var ant = spawn_ant(species, caste, position, colony.colony_id)
+	if ant == null:
+		return null
+	ant.paid_food = paid_food
+	ant.from_brood = true
+	ant.nest_position = colony.nest_position
+	return ant
 
 ## Selection core — nearest living ant within max_radius of a world point.
 ## The presentation layer raycasts and hands us the ground hit; the pick
