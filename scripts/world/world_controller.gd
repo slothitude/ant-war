@@ -343,6 +343,13 @@ func _setup_cutaway() -> void:
     dig_grid.dig_line(nest_col + 5, 4, nest_col + 12, 4)
     dig_grid.chamber(nest_col + 12, 3, 5, 3)   # deep nursery
 
+    # Enemy nest, right third (grid col 44 = sim x +12): the AI colony digs
+    # in at match start; its will (ColonyAI) is attached after spawn below.
+    var foe_col := 44
+    dig_grid.dig_line(foe_col, 0, foe_col, 4)
+    dig_grid.chamber(foe_col - 4, 4, 8, 3)
+    dig_grid.chamber(foe_col + 2, 6, 5, 3)
+
     cutaway = UndergroundViewScript.new()
     cutaway.name = "Cutaway"
     add_child(cutaway)
@@ -381,6 +388,11 @@ func _spawn_initial_ants() -> void:
     # forage so the economy visibly runs.
     simulation.add_colony(Vector3(-CUTAWAY_X_OFF + 20.0, 0.0, 0.0),
         300.0, 500.0)
+    # Enemy colony, right third: same sim honesty, driven by ColonyAI.
+    var foe_colony = simulation.add_colony(
+        Vector3(CUTAWAY_X_OFF - 20.0 + 12.0, 0.0, 0.0), 220.0, 420.0)
+    var AI := load("res://scripts/simulation/colony_ai.gd")
+    simulation.add_ai_driver(AI.new(simulation, foe_colony, 1))  # normal
     var world_rng := RandomNumberGenerator.new()
     world_rng.seed = seed + 3
     for i in range(12):
