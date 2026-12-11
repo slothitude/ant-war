@@ -2,7 +2,7 @@
 
 **Version:** 2.0 · 2026-12-11
 **Foundation:** docs/PROJECT_SPEC.md (v1.0, locked design decisions)
-**Status:** M1 gates green (tests 15/15; project opens clean; battlefield renders)
+**Status:** M1 COMPLETE (2026-12-11 — 16/16 + 17/17 suites ×2 consecutive; benchmark avg 7539 ticks/s @ 40 ants; import clean)
 
 ---
 

@@ -34,7 +34,7 @@ Six independent systems communicating through defined interfaces:
 
 | Milestone | Focus | Status |
 |-----------|-------|--------|
-| **M1 — The World** | Terrain, camera, individual ant simulation, selection, orders | 🔄 In Progress |
+| **M1 — The World** | Terrain, camera, individual ant simulation, selection, orders | ✅ Done (2026-12-11) |
 | **M2 — The Colony** | Queen, brood, food, construction, territory | ⏳ Planned |
 | **M3 — Intelligence** | Pheromones, navigation, jobs, coordination, AI | ⏳ Planned |
 | **M4 — Strategy** | Commands, production, warfare, factions, tech, victory | ⏳ Planned |
@@ -46,15 +46,15 @@ Six independent systems communicating through defined interfaces:
 
 All must pass before advancing:
 
-- [ ] Godot project opens without errors
-- [ ] 3D battlefield renders
-- [ ] 40+ independent ants spawn
-- [ ] Individual movement works
-- [ ] RTS camera works (WASD/arrows move, wheel zooms)
-- [ ] Mouse selection works (left click selects, right click orders)
-- [ ] Movement orders work
-- [ ] All automated tests pass (`godot --headless --path . --script res://tests/test_m1.gd`)
-- [ ] Performance benchmark recorded
+- [x] Godot project opens without errors
+- [x] 3D battlefield renders
+- [x] 40+ independent ants spawn
+- [x] Individual movement works
+- [x] RTS camera works (WASD/arrows move, wheel zooms)
+- [x] Mouse selection works (left click selects, right click orders)
+- [x] Movement orders work
+- [x] All automated tests pass (`godot --headless --path . --script res://tests/test_m1.gd` — 16/16, plus `tests/test_m1_sel.gd` 17/17, both ×2 consecutive)
+- [x] Performance benchmark recorded (see DIARY.md: 40 ants, avg 7539 ticks/s, min 6205)
 
 ---
 

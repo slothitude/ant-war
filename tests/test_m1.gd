@@ -70,16 +70,19 @@ func assert_approx_equal(actual: float, expected: float, tolerance: float, test_
 	assert_true(abs(actual - expected) <= tolerance, test_name, "Expected ~" + str(expected) + ", got " + str(actual) + " (tolerance " + str(tolerance) + ")")
 
 # Test 1: Every ant receives a unique ID
+# GSCL fix 12-11: Array.deduplicate() does not exist in Godot 4 — the old
+# body script-errored before asserting, so this test never actually ran.
 func test_unique_ids() -> void:
 	var ids: Array[int] = []
 	for i in range(50):
 		var ant = simulation.spawn_ant(0, 0, Vector3(randf_range(-10, 10), 0, randf_range(-10, 10)))
 		ids.append(ant.id)
-	
-	var unique_ids = ids.duplicate()
-	unique_ids = unique_ids.deduplicate()
-	
-	assert_equal(unique_ids.size(), ids.size(), "test_unique_ids")
+
+	var unique_set := {}
+	for id in ids:
+		unique_set[id] = true
+
+	assert_equal(unique_set.size(), ids.size(), "test_unique_ids")
 
 # Test 2: Ants retain independent simulation states
 func test_independent_state() -> void:

@@ -23,6 +23,7 @@ var heightmap: Array[float] = []
 var noise: FastNoiseLite
 var ant_visuals: Dictionary = {}
 var ant_scene: PackedScene
+var selection_ring: MeshInstance3D
 
 func _initialize() -> void:
     # Get node references (set by bootstrap)
@@ -64,14 +65,19 @@ func _initialize() -> void:
     _setup_lighting()
     _setup_environment()
     _load_ant_scene()
-    _spawn_initial_ants()
+    # GSCL fix 12-11: connect BEFORE spawning — ants spawned before the
+    # signals existed produced zero visual nodes.
     _connect_signals()
+    _spawn_initial_ants()
     _setup_camera_bounds()
-    
-    # Apply selection ring material
-    var selection_ring = get_node_or_null("SelectionRing")
+
+    # SelectionRing is a Bootstrap sibling (GSCL fix 12-11: "../" — it is
+    # not a child of WorldController, the old lookup never found it)
+    selection_ring = get_node_or_null("../SelectionRing") as MeshInstance3D
     if selection_ring:
         selection_ring.material_override = _create_selection_ring_material()
+        selection_ring.scale = Vector3.ONE * 2.0
+        selection_ring.visible = false
 
 func _load_ant_scene() -> void:
     ant_scene = preload("res://scenes/ant.tscn")
@@ -98,10 +104,15 @@ func _generate_terrain() -> void:
     heightmap.resize(terrain_resolution * terrain_resolution)
     
     # Generate heightmap
+    # GSCL fix 12-11: terrain_size.x / terrain_resolution was int/int = 0 in
+    # GDScript — every vertex sampled noise at (0,0) and the "hills" were a
+    # flat plane. Force float division.
+    var cell_x := float(terrain_size.x) / terrain_resolution
+    var cell_z := float(terrain_size.y) / terrain_resolution
     for z in range(terrain_resolution):
         for x in range(terrain_resolution):
-            var wx = (x - terrain_resolution / 2.0) * (terrain_size.x / terrain_resolution)
-            var wz = (z - terrain_resolution / 2.0) * (terrain_size.y / terrain_resolution)
+            var wx = (x - terrain_resolution / 2.0) * cell_x
+            var wz = (z - terrain_resolution / 2.0) * cell_z
             
             # Base terrain
             var h = noise.get_noise_2d(wx, wz) * 3.0
@@ -252,6 +263,7 @@ func _spawn_initial_ants() -> void:
 func _on_ant_spawned(ant: AntState) -> void:
     var visual = ant_scene.instantiate()
     visual.name = "Ant_%d" % ant.id
+    visual.species_id = ant.species   # tint before _ready builds the rig
     visual.position = ant.position
     visual.rotation = ant.rotation.get_euler()
     ant_container.add_child(visual)
@@ -278,12 +290,11 @@ func _process(delta: float) -> void:
             var ant = simulation.ants[ant_id]
             var visual = ant_visuals[ant_id]
             if visual and visual.has_method("update_from_simulation"):
-                # Determine gait and state
-                var gait = 0  # AUTO
-                var attacking = ant.task == AntState.Task.ATTACK
-                var carrying = ant.carry_load
-                var injured_leg = {}
-                visual.update_from_simulation(ant, delta, gait, attacking, carrying, injured_leg)
+                visual.update_from_simulation(ant, delta)
+                # The sim is a flat y=0 world (it clamps y); terrain height is
+                # WORLD knowledge, so the projection snaps visuals onto it.
+                visual.position.y = get_height_at(ant.position)
+    _update_selection_visual()
 
 func _input(event: InputEvent) -> void:
     # Handle selection and orders
@@ -294,51 +305,44 @@ func _input(event: InputEvent) -> void:
             _handle_move_order(event.position)
 
 func _handle_selection(screen_pos: Vector2) -> void:
-    var camera = rts_camera
-    var from = camera.project_ray_origin(screen_pos)
-    var to = from + camera.project_ray_normal(screen_pos) * 1000.0
-    
-    var space_state = camera.get_world_3d().direct_space_state
+    if not rts_camera:
+        return
+    var from = rts_camera.project_ray_origin(screen_pos)
+    var to = from + rts_camera.project_ray_normal(screen_pos) * 1000.0
+
+    var space_state = rts_camera.get_world_3d().direct_space_state
     var query = PhysicsRayQueryParameters3D.create(from, to)
     query.collision_mask = 1  # Ground layer
-    query.exclude = [ground_collision.get_rid()]
-    
+    # GSCL fix 12-11: the ground IS layer 1 — excluding it meant the ray hit
+    # nothing and selection could never fire.
+
     var result = space_state.intersect_ray(query)
-    if result:
-        var click_pos = result.position
-        # Find nearest ant
-        var nearest_ant_id = -1
-        var nearest_dist = 1.0  # Selection radius
-        
-        for ant_id in ant_visuals:
-            if simulation.ants.has(ant_id):
-                var ant = simulation.ants[ant_id]
-                if ant.is_alive:
-                    var dist = ant.position.distance_to(click_pos)
-                    if dist < nearest_dist:
-                        nearest_dist = dist
-                        nearest_ant_id = ant_id
-        
-        if nearest_ant_id != -1:
-            _select_ant(nearest_ant_id)
-        else:
-            _deselect_all()
+    if not result:
+        _deselect_all()
+        return
+    # The pick lives in the simulation kernel (testable headless): nearest
+    # living ant within pick radius of the ground hit.
+    var ant_id = simulation.pick_ant_at(result.position, 1.5)
+    if ant_id != -1:
+        _select_ant(ant_id)
+    else:
+        _deselect_all()
 
 func _handle_move_order(screen_pos: Vector2) -> void:
-    var camera = rts_camera
-    var from = camera.project_ray_origin(screen_pos)
-    var to = from + camera.project_ray_normal(screen_pos) * 1000.0
-    
-    var space_state = camera.get_world_3d().direct_space_state
+    if not rts_camera or selected_ants.is_empty():
+        return
+    var from = rts_camera.project_ray_origin(screen_pos)
+    var to = from + rts_camera.project_ray_normal(screen_pos) * 1000.0
+
+    var space_state = rts_camera.get_world_3d().direct_space_state
     var query = PhysicsRayQueryParameters3D.create(from, to)
     query.collision_mask = 1
-    query.exclude = [ground_collision.get_rid()]
-    
+
     var result = space_state.intersect_ray(query)
     if result:
-        var target_pos = result.position
-        target_pos.y = 0
-        # Order selected ants to move
+        var target_pos: Vector3 = result.position
+        target_pos.y = 0.0
+        # Order every selected ant: one simulation order_move per ant
         for ant_id in _get_selected_ants():
             simulation.order_move(ant_id, target_pos)
 
@@ -356,14 +360,26 @@ func _get_selected_ants() -> Array[int]:
     return selected_ants.duplicate()
 
 func _update_selection_visual() -> void:
-    # Could show selection ring on selected ants
-    pass
+    # The ring rides the first selected ant every frame; it hides itself on
+    # deselect or when the selected ant dies.
+    if not selection_ring:
+        return
+    var ant = null
+    if selected_ants.size() > 0:
+        ant = simulation.get_ant(selected_ants[0])
+    if ant and ant.is_alive:
+        selection_ring.visible = true
+        selection_ring.global_position = ant.position + Vector3(0, 0.06, 0)
+    else:
+        selection_ring.visible = false
 
 func get_height_at(world_pos: Vector3) -> float:
+    # GSCL fix 12-11: cell size was int/int = 0 → division by zero →
+    # fx = inf → lerp(…, inf) = NaN for every height query.
+    var cell_size_x := float(terrain_size.x) / terrain_resolution
+    var cell_size_z := float(terrain_size.y) / terrain_resolution
     var x = world_pos.x + terrain_size.x / 2.0
     var z = world_pos.z + terrain_size.y / 2.0
-    var cell_size_x = terrain_size.x / terrain_resolution
-    var cell_size_z = terrain_size.y / terrain_resolution
     
     var gx = int(x / cell_size_x)
     var gz = int(z / cell_size_z)
@@ -491,7 +507,9 @@ varying vec3 v_view_dir;
 
 void vertex() {
     v_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-    v_view_dir = normalize(CAMERA_MATRIX[3].xyz - VERTEX.xyz);
+    // GSCL fix 12-11: CAMERA_MATRIX is Godot 3 — the 4.x world-camera
+    // built-in is INV_VIEW_MATRIX (same fix the terrain shader already has).
+    v_view_dir = normalize(INV_VIEW_MATRIX[3].xyz - (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
 }
 
 void fragment() {
