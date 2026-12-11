@@ -578,6 +578,8 @@ func _create_terrain_toon_material() -> StandardMaterial3D:
         mat.albedo_texture = ImageTexture.create_from_image(soil)
     else:
         mat.albedo_color = Color(0.45, 0.38, 0.28)
+    mat.albedo_color = Color(0.92, 0.74, 0.56)   # warm the pale bake
+    mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
     mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
     mat.roughness = 1.0
     mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
