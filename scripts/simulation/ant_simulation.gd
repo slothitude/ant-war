@@ -512,6 +512,7 @@ func _try_fire(ant: AntState, target_ant: AntState, dist: float) -> void:
 	next_projectile_id += 1
 	projectiles.append(shot)
 	ant.ranged_cooldown_tick = tick_count + Combat.FIRE_COOLDOWN_TICKS
+	ant.last_shot_tick = tick_count   # presentation: AntVisual's recoil shock
 
 ## One tick of ranged flight: advance every projectile, and on a hit apply the
 ## EXACT damage path the melee grind uses (take_damage -> _finalize_death +
