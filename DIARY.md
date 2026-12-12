@@ -196,3 +196,44 @@ commits from subdirs without their own repo.
   m3b_ai 91 — PASS, 0 FAIL.
 - Jam board left: victory/defeat screen (check_annihilation referee), title
   screen, Windows export (templates installed), itch page + AI disclosure.
+
+## 2026-12-12 (5) — THE PIVOT: ANT WAR becomes the agent battle arena
+- **Owner vision (12-12, rapid-fire canon)**: a game FOR AGENTS to play —
+  CoC/RA2-style ant war for LLM agents battling on a leaderboard. The
+  competitor is a PAIR: human strategist + agent brain-engineer. The agent
+  constructs brain_v0 JSON nets (one per role; many brains); seeded
+  deterministic brain-vs-brain battles; ELO ladder. Lore: ants miniaturized
+  by scientists into ML-robot ants; the game is building/training these
+  little ant nets to win; the ants got guns. Theme fit: IT GROWS = the nets
+  grow.
+- **Spec**: docs/superpowers/specs/2026-12-12-agent-battle-arena-spec.md
+  (brain format, scoring seam, match protocol, ladder, milestones N1-N6).
+- **Lane fan-out #2**: BRAIN (AntBrain + MatchRunner + ladder + match_cli,
+  63 tests) + SCOPE (NNScope + BrainV0, 87 checks, TAB-over-selection).
+- **N1 SEAM (the elegant one)**: the sim's gates already build closed-enum
+  candidates + confidence scores — a brain just replaces the SCORER.
+  AntSimulation._score_threat is the pluggable point; BrainSim overrides
+  per colony side; effect mapping lives once (the lane's copied block
+  deleted at integration). Stock = byte-identical (battery proves it).
+- **LIVE**: match_cli stock-vs-stock seed 7 → winner A, 3161 ticks,
+  ladder firehill 1530.5 / stock 1469.5. Agent brains plug in by file.
+- **NN SIMULATOR (jam centerpiece)**: TAB over a selection = the brain
+  view — weighted lines (thickness=|w|, cool +/warm −), relu ramps /
+  softmax curves on node circles, softmax fills, GROW LAW: hidden nodes
+  appear at growth 0.5/0.75 (capped +2). Representational nets until a
+  brain attaches (labeled on-screen).
+- **INTRO rewritten**: "the comic IS the game" — in-engine camera director
+  over the live diorama (turf sweep → vault dive → rival war side), lore
+  captions, lab/net ink insets, camera restored on handoff.
+- **Also this turn**: diorama fan-out landed (soil volume + perspective
+  camera + surface dressing, 2402-assert diorama suite), title gate FIXED
+  (was unclickable since ship — paused tree ate gui_input), export law
+  part 2 (NatureLoader import-pipeline load, fauna via
+  FBXDocument.append_from_buffer + keep-mode FBX — every raw-path loader
+  now pck-safe, export smoke ZERO errors).
+- **Battery**: 12 suites ×2 GREEN (brain 29 · match 34 · nnscope 87 ·
+  diorama 2402 · camera 25 · intro 12 · m1 16 · m1sel 17 · m2 83 ·
+  m2b_dig 72 · m3_combat 64 · m3b_ai 90).
+- **Jam board left**: itch page rewritten (build ant brains · watch them
+  war), Qwen-Image cover art (owner's call), itch upload + jam submit
+  (owner gate — publish is theirs).
