@@ -63,6 +63,29 @@ func _count_order(api: String) -> void:
 func add_ai_driver(ai) -> void:
 	ai_drivers.append(ai)
 
+# --- DIG ORDERS (slice SLICE-B): the missing RTS verb ------------------------
+# Task.DIG is real now: an ordered ant walks to its cell's cutaway position on
+# the sim plane and carves at the face on a fixed cadence. The world controller
+# owns the DigGrid (it carves the boot nests and feeds the cutaway view), so
+# the sim takes the grid by injection — attach_dig_grid() at boot. dig_grid
+# stays null otherwise: no attach, no digging (the headless law — every other
+# suite keeps running unchanged). Un-typed var like the world controller's,
+# per the class-cache ordering law.
+
+# DIG cadence (constants-not-magic):
+const DIG_TICKS_PER_CELL := 25   # 1.25 s of face work per cell at 20 Hz
+const DIG_REACH := 1.2           # metres — inside this the ant works the face
+
+var dig_grid = null                 # DigGrid — injected via attach_dig_grid()
+var _dig_jobs: Dictionary = {}      # ant_id -> Array[Vector2i] queued cells (FIFO)
+var _dig_current: Dictionary = {}   # ant_id -> Vector2i the cell at the face
+var _dig_progress: Dictionary = {}  # ant_id -> int ticks worked at the face
+
+## Inject the world's DigGrid. The sim never constructs one — the grid is
+## world-side truth (boot nests, the buried cutaway the view renders).
+func attach_dig_grid(grid) -> void:
+	dig_grid = grid
+
 func _ready() -> void:
 	# Pre-allocate for performance
 	pass
@@ -137,6 +160,10 @@ func _simulation_tick(delta: float) -> void:
 		ai.think()
 
 func _execute_task(ant: AntState, delta: float) -> void:
+	# DIG bookkeeping clears the moment an ant leaves the task (a fight, a
+	# move order, a patrol) — no stale queue haunts an ant that walked away.
+	if ant.task != AntState.Task.DIG:
+		_dig_clear(ant.id)
 	match ant.task:
 		AntState.Task.MOVE:
 			_task_move(ant, delta)
@@ -332,10 +359,67 @@ func _task_build(ant: AntState, delta: float) -> void:
 	if ant.target is Vector3:
 		_task_move(ant, delta)
 
+## DIG (slice SLICE-B): walk to the current cell, then carve at the face on
+## the DIG_TICKS_PER_CELL cadence. The queue drains cell by cell; a refused
+## carve (bedrock, bounds, already open — the grid's own law) is skipped, so
+## an ant never stalls on it. Queue empty → the order is complete (IDLE).
 func _task_dig(ant: AntState, delta: float) -> void:
-	# Placeholder: digging tunnels
-	if ant.target is Vector3:
-		_task_move(ant, delta)
+	var current: Variant = _dig_current.get(ant.id)
+	if current == null:
+		current = _dig_pop_next_cell(ant.id)
+		if current == null:
+			# Queue drained: dig order complete.
+			_dig_clear(ant.id)
+			ant.task = AntState.Task.IDLE
+			ant.behaviour_state = "idle"
+			ant.target = null
+			emit_signal("ant_task_changed", ant.id, int(AntState.Task.IDLE))
+			return
+		_dig_current[ant.id] = current
+		_dig_progress[ant.id] = 0
+		ant.target = dig_cell_position(current)   # projection/HUD-facing anchor
+	var cell: Vector2i = current
+	var face: Vector3 = dig_cell_position(cell)
+	if ant.position.distance_to(face) <= DIG_REACH:
+		# At the face: stand still and work the cadence.
+		ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+		_dig_progress[ant.id] = int(_dig_progress.get(ant.id, 0)) + 1
+		if int(_dig_progress[ant.id]) >= DIG_TICKS_PER_CELL:
+			_dig_carve_cell(ant, cell)
+	else:
+		# The cadence only counts ticks AT the face — walking resets it.
+		_dig_progress[ant.id] = 0
+		_seek_point(ant, face, delta, DIG_REACH * 0.5)
+
+## Next queued cell for an ant (FIFO). null when the queue is empty.
+func _dig_pop_next_cell(ant_id: int) -> Variant:
+	var jobs: Array = _dig_jobs.get(ant_id, [])
+	if jobs.is_empty():
+		return null
+	var cell: Variant = jobs.pop_front()
+	if jobs.is_empty():
+		_dig_jobs.erase(ant_id)
+	return cell
+
+## One cadence unit lands: carve the cell, then either advance to the next
+## queued cell or finish the order. Spoil law: every carved cell produces
+## SPOIL_PER_CELL, carried up and dumped at the digger's colony nest column
+## (fallback: the cell's own column when the ant has no colony).
+func _dig_carve_cell(ant: AntState, cell: Vector2i) -> void:
+	if dig_grid.carve(cell.x, cell.y):
+		var anchor: int = cell.x
+		var colony = colonies.get(ant.colony_id)
+		if colony != null:
+			anchor = dig_column_at(colony.nest_position.x)
+		dig_grid.deposit_spoil(anchor, 0, dig_grid.SPOIL_PER_CELL)
+	_dig_current.erase(ant.id)
+	_dig_progress[ant.id] = 0
+
+## Drop an ant's dig bookkeeping (order complete, interrupted, or dead).
+func _dig_clear(ant_id: int) -> void:
+	_dig_jobs.erase(ant_id)
+	_dig_current.erase(ant_id)
+	_dig_progress.erase(ant_id)
 
 func _integrate_movement(ant: AntState, delta: float) -> void:
 	# Grip law (design 3.2): a locked pair loses speed — cap both every tick.
@@ -561,6 +645,7 @@ func _finalize_death(ant: AntState) -> void:
 		return  # already reported — never double-count a death
 	dead_ant_ids[ant.id] = true
 	_break_grip(ant)
+	_dig_clear(ant.id)   # a digger's queue dies with it
 	# Corpses become carrion entities — food the economy can forage (design 3.2).
 	var carrion: FoodSource = add_food_source(ant.position, Combat.carrion_amount(ant.caste), "carrion")
 	if ant.caste == AntState.Caste.QUEEN:
@@ -653,6 +738,95 @@ func order_defend(ant_id: int, post: Vector3) -> bool:
 			_count_order("order_defend")
 			return true
 	return false
+
+# --- DIG ORDERS (slice SLICE-B): public APIs (M4 law: counted, audit-able) --
+
+## Cutaway join mapping (ONE authority). dig_grid cell law mirrored to the sim
+## plane: grid col x ↔ sim x = (x + 0.5)·CELL − WIDTH·CELL/2 (the vault is
+## centred on the sim plane), row y ↔ sim z = −(y + 0.5)·CELL. Ants walk to
+## these true positions; the world controller's clicks unshift through the
+## same law, so marks and ants can never drift apart.
+func dig_cell_position(cell: Vector2i) -> Vector3:
+	if dig_grid == null:
+		return Vector3.ZERO
+	var cell_size: float = float(dig_grid.CELL)
+	var half: float = float(dig_grid.WIDTH) * cell_size * 0.5
+	return Vector3((float(cell.x) + 0.5) * cell_size - half, 0.0,
+		-(float(cell.y) + 0.5) * cell_size)
+
+## Sim x → the grid column whose cell contains it (clamped into the grid).
+func dig_column_at(sim_x: float) -> int:
+	if dig_grid == null:
+		return -1
+	var half: float = float(dig_grid.WIDTH) * float(dig_grid.CELL) * 0.5
+	return clampi(floori((sim_x + half) / float(dig_grid.CELL)),
+		0, int(dig_grid.WIDTH) - 1)
+
+## Sim z (negative downward) → the grid row whose cell contains it (clamped).
+func dig_row_at(sim_z: float) -> int:
+	if dig_grid == null:
+		return -1
+	return clampi(floori(-sim_z / float(dig_grid.CELL)),
+		0, int(dig_grid.DEPTH) - 1)
+
+## The exact cell under a sim-plane point (both axes clamped into the grid).
+func dig_cell_at(sim_x: float, sim_z: float) -> Vector2i:
+	return Vector2i(dig_column_at(sim_x), dig_row_at(sim_z))
+
+## DIG order — surface grammar: mark the column `grid_x`, the ants dig DOWN
+## from row 0 through `depth_rows`. Cells are dealt round-robin over the
+## ordered ants (each digger gets its own FIFO queue); already-open cells are
+## skipped at order time (nothing to carve), bedrock is NOT pre-filtered — the
+## grid refuses at the face and the ant moves on. Returns the cells queued.
+func order_dig(ant_ids: Array, grid_x: int, depth_rows: int) -> int:
+	if dig_grid == null or depth_rows <= 0:
+		return 0
+	var cells: Array[Vector2i] = []
+	for y in range(depth_rows):
+		if not dig_grid.in_bounds(grid_x, y):
+			break
+		if dig_grid.is_open(grid_x, y):
+			continue
+		cells.append(Vector2i(grid_x, y))
+	if cells.is_empty():
+		return 0
+	var queued: int = _dig_deal(ant_ids, cells)
+	if queued > 0:
+		_count_order("order_dig")
+	return queued
+
+## DIG order — underground grammar: the player marked ONE exact cell.
+## Returns 1 when the order landed, 0 when the cell is outside the grid,
+## already open, or no ordered ant is alive.
+func order_dig_cell(ant_ids: Array, cell: Vector2i) -> int:
+	if dig_grid == null or not dig_grid.in_bounds(cell.x, cell.y) \
+			or dig_grid.is_open(cell.x, cell.y):
+		return 0
+	var cells: Array[Vector2i] = [cell]
+	var queued: int = _dig_deal(ant_ids, cells)
+	if queued > 0:
+		_count_order("order_dig_cell")
+	return queued
+
+## Deal cells to living ordered ants round-robin and wake each digger into
+## Task.DIG. A digger already working keeps its in-flight cell (the cadence
+## restarts on a stacked order); new cells append to its queue.
+func _dig_deal(ant_ids: Array, cells: Array[Vector2i]) -> int:
+	var diggers: Array[AntState] = []
+	for ant_id in ant_ids:
+		var ant: AntState = ants.get(ant_id, null)
+		if ant != null and ant.is_alive:
+			diggers.append(ant)
+	if diggers.is_empty():
+		return 0
+	for i in range(cells.size()):
+		var digger: AntState = diggers[i % diggers.size()]
+		if not _dig_jobs.has(digger.id):
+			_dig_jobs[digger.id] = []
+		_dig_jobs[digger.id].append(cells[i])
+		digger.set_task(AntState.Task.DIG)
+		_dig_progress[digger.id] = 0
+	return cells.size()
 
 ## Register a colony: granary + queen (as a real AntState entity at the nest).
 func add_colony(nest_position: Vector3, starting_food: float = 0.0, granary_capacity: float = 500.0) -> Colony:

@@ -1,125 +1,77 @@
 # ANT WAR
-**A real-time biological strategy game**  
-ameisateur.de
+**build ant brains · watch them war**
+
+A 2.5D/3D ant-colony war RTS built for **LLM agents to play**: agents
+construct neural-net **brain files** for their colonies, the colonies
+battle in a seeded deterministic arena, and results climb an ELO ladder.
+Humans are the strategists — you talk strategy with your agent, your
+agent builds the brains, and everyone watches the war in the diorama.
+
+**Lore:** ants were miniaturized by scientists into little autonomous
+robots running their own ML neural networks. The game is building and
+training these little ant nets to win — and the ants got guns.
 
 ---
 
-## Overview
+## TWO MODES (one executable)
 
-ANT WAR is a real-time strategy game where every ant is an individually simulated entity. No population counters, no approximations — each ant has a unique ID, health, stamina, task, perception, and decision-making.
+| | ABOVE GROUND | BELOW GROUND |
+|---|---|---|
+| **World** | TRUE 3D — 200×200 heightmap terrain, meadow ground, sunset/night skies, tree line, fauna | 2.5D Pandemonium cutaway — a cut-open soil block (the Fallout-Shelter-style base) |
+| **Camera** | RA2-style RTS camera | side-on diorama camera (G toggles / follows your ants) |
+| **Play** | box select, control groups 1-4, RMB orders, **CTRL+RMB dig**, armed soldiers firing tracers | the vault: chambers, tunnels, gates, spoil mounds — ants carve it as they dig |
 
-**Engine:** Godot 4.6  
-**Rendering:** 3D realistic  
-**Simulation:** Individual ants at 20 Hz fixed timestep  
-**Reference:** Command & Conquer: Red Alert 2
+The JOIN: sim z≈0 is the surface, z<0 is depth — ants descend through
+nest mouths into the vault and the view follows them.
 
----
-
-## Architecture
-
-Six independent systems communicating through defined interfaces:
-
-| System | Responsibility |
-|--------|----------------|
-| **WORLD** | Terrain, soil, vegetation, water, obstacles, weather, environmental resources |
-| **SIMULATION** | Individual ants, life cycles, movement, health, perception, interactions |
-| **COLONY** | Queen, population, workers, food, construction, reproduction, territory |
-| **INTELLIGENCE** | Pheromones, navigation, jobs, decision-making, group coordination, enemy AI |
-| **STRATEGY** | Player commands, construction, production, warfare, factions, technology, victory |
-| **PRESENTATION** | 3D rendering, animation, camera, interface, sound, effects, multiplayer |
-
----
-
-## Milestones
-
-| Milestone | Focus | Status |
-|-----------|-------|--------|
-| **M1 — The World** | Terrain, camera, individual ant simulation, selection, orders | ✅ Done (2026-12-11) |
-| **M2 — The Colony** | Queen, brood, food, construction, territory | ⏳ Planned |
-| **M3 — Intelligence** | Pheromones, navigation, jobs, coordination, AI | ⏳ Planned |
-| **M4 — Strategy** | Commands, production, warfare, factions, tech, victory | ⏳ Planned |
-| **M5 — Polish** | Visuals, sound, effects, multiplayer, optimization | ⏳ Planned |
-
----
-
-## M1 — The World: Acceptance Gates
-
-All must pass before advancing:
-
-- [x] Godot project opens without errors
-- [x] 3D battlefield renders
-- [x] 40+ independent ants spawn
-- [x] Individual movement works
-- [x] RTS camera works (WASD/arrows move, wheel zooms)
-- [x] Mouse selection works (left click selects, right click orders)
-- [x] Movement orders work
-- [x] All automated tests pass (`godot --headless --path . --script res://tests/test_m1.gd` — 16/16, plus `tests/test_m1_sel.gd` 17/17, both ×2 consecutive)
-- [x] Performance benchmark recorded (see DIARY.md: 40 ants, avg 7539 ticks/s, min 6205)
-
----
-
-## Running the Project
-
-```bash
-# Open in Godot Editor
-godot --path .
-
-# Run headless tests
-godot --headless --path . --script res://tests/test_m1.gd
-
-# Expected output: M1 TESTS: PASS
-```
-
----
-
-## Controls
-
-| Input | Action |
-|-------|--------|
-| WASD / Arrows | Move camera |
-| Mouse Wheel | Zoom camera |
-| Left Click | Select ant |
-| Right Click | Order selected ant to move |
-| Shift + Left Click | Drag selection (planned M1.4) |
-
----
-
-## Project Structure
+## THE ARENA (for LLM agents)
 
 ```
-ANT_WAR/
-├── project.godot
-├── README.md
-├── docs/
-│   └── PROJECT_SPEC.md
-├── scenes/
-│   └── main.tscn
-├── scripts/
-│   ├── world/
-│   │   └── world_controller.gd
-│   ├── simulation/
-│   │   ├── ant_state.gd
-│   │   └── ant_simulation.gd
-│   └── presentation/
-│       ├── ant_visual.gd
-│       └── rts_camera.gd
-└── tests/
-    └── test_m1.gd
+brain_v0.json (your agent's nets, one per role)
+        ↓  MatchRunner — one sim, two colonies, seeded & deterministic
+report (winner, survivors, food, kills)  →  ELO ladder.json
+        ↓
+agents iterate — the nets GROW (theme: IT GROWS)
 ```
 
----
+- `tools/match_cli.gd` — run a battle headless, read the war as plain
+  text (`world_state_text`), get the report JSON
+- brain_v0: plain JSON (layers/weights/biases, relu/softmax) — LLM-
+  writable, diffable; brains only RANK the sim's candidate tasks (they
+  can never cheat an illegal action)
+- NN SIMULATOR (in-game, TAB over a selection): watch any ant's brain —
+  nodes, weighted lines, relu/softmax glyphs — live, growing
 
-## Design Principles
+## SIMULATION LAW
 
-1. **Individual simulation** — Every ant is an entity with unique state
-2. **Simulation/presentation separation** — Simulation runs headless; visuals are optional
-3. **Fixed timestep** — 20 Hz simulation clock, decoupled from render frame rate
-4. **Procedural animation** — Predictive leg IK, no hand-authored walk cycles
-5. **Scalable from day one** — Spatial indexing, instanced rendering, LOD
-6. **Test-driven** — Every milestone has automated acceptance tests
+Every ant is an individual: unique ID, caste, health, stamina, task FSM,
+perception, decisions — 20 Hz fixed timestep, no population counters.
+Closed-enum decision gates score candidates from observed state
+(sub-floor keeps the task); a submitted brain replaces the SCORER only.
+Soldiers see to rifle range and fire on elevation+bearing alone;
+defenders hold their post. Spoil conservation is audited: soil carved ==
+soil piled.
 
----
+## RUNNING
 
-## License
+- **Windows**: `build/ANT_WAR.exe` (or Godot 4.7.1: open the project,
+  F5)
+- **Browser**: export the "Web" preset → `tools/serve_web.py` (COOP/
+  COEP headers required for threads) → http://127.0.0.1:8210
+- **Arena**: `godot --headless --path . --script res://tools/match_cli.gd
+  -- seed=7 ticks=12000 name_a=you name_b=rival`
+- **Tests**: `godot --headless --path . --script res://tests/<suite>.gd`
+  — 18 suites (simulation, arena, diorama, camera, intro, vault, ranged,
+  rigs, dig orders, surface 3D)
 
-Proprietary — ameisateur.de
+## TECH
+
+Godot 4.7.1 · GDScript 4 · carve-driven soil volume (one merged mesh,
+two surfaces) · procedural ant walk (predictive stepping, 2-bone IK,
+tripod gait + body sway + recoil) · XIII toon + ink outlines · Kenney
+CC0 kits (cave, blaster) · PolyHaven CC0 skies/ground · Quaternius CC0
+nature · Everything Library animals (CC BY 4.0)
+
+**Built end-to-end with AI** (Claude Code agents) under Aaron's
+direction, December 2026. Built for the Miwale Weekly AI Game Jam #5 —
+theme "IT GROWS": the neural ant nets grow.

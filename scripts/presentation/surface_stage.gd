@@ -133,6 +133,26 @@ static func generate_terrain(wc) -> void:
 
 	# Apply toon terrain material
 	wc.terrain_mesh.material_override = wc._create_terrain_toon_material()
+	# GROUND LAW (owner art pick 12-12): grass_medium_01 triplanar over the
+	# heightfield — world-space tiling needs no mesh UVs; normal map for
+	# slope depth (fixes the far-field grey read).
+	var gmat := StandardMaterial3D.new()
+	var gdiff := Image.load_from_file("res://assets/polyhaven/grass_diff_2k.png")
+	if gdiff != null:
+		gdiff.generate_mipmaps()
+		gmat.albedo_texture = ImageTexture.create_from_image(gdiff)
+	var gnor := Image.load_from_file("res://assets/polyhaven/grass_nor_2k.png")
+	if gnor != null:
+		gnor.generate_mipmaps()
+		gmat.normal_enabled = true
+		gmat.normal_texture = ImageTexture.create_from_image(gnor)
+	gmat.roughness = 1.0
+	gmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	gmat.uv1_scale = Vector3(48, 48, 48)
+	gmat.uv1_triplanar = true
+	gmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	wc.terrain_mesh.material_override = gmat
 
 	# Collision
 	var collision_shape = CollisionShape3D.new()

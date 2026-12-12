@@ -7,6 +7,8 @@
 | assets/animals/ — Everything Library 01: Animals (187 creature meshes, FBX+BLEND) | David O'Reilly | CC BY 4.0 | REQUIRED: "Animals: Everything Library © David O'Reilly, CC BY 4.0" |
 | assets/kenney/modular-cave-kit/ — Modular Cave Kit 1.0 (rooms/corridors/gates/ladders/stairs, FBX+GLB+OBJ) | Kenney | CC0 1.0 public domain | not required (credit appreciated) |
 | assets/kenney/blaster-kit/ — Blaster Kit 2.1 (weapon/vehicle parts, FBX+GLB+OBJ) | Kenney | CC0 1.0 public domain | not required (credit appreciated) |
+| assets/polyhaven/ — Sunset Meadow Path + Rogland Clear Night HDRIs, Grass Medium 01 texture (2k) | PolyHaven | CC0 1.0 public domain | not required |
+| assets/blender-scenes/ — cannon_01 + grass_ground (1k .blend + textures, owner-provided PolyHaven model downloads) | PolyHaven | CC0 1.0 public domain | not required |
 | assets/food-market/ — Food & Market Free (food props: cheese/casks/produce, FBX+GLB) | Avramania | CC0 1.0 public domain | not required (credit appreciated) |
 
 Game code, Blender-baked ground texture (assets/ground/), and all scripts:

@@ -8,12 +8,18 @@ class_name TestDiorama
 ## chambers vs dim tunnels), cap-mouth law, boundary dedup, Godot-CW winding
 ## and rebuild determinism all hold — plus the UndergroundView integration
 ## (SoilVolume node, override materials, full mesh swap per dirty tick).
+## Positions assert the PANDemonium TILT law: grid depth maps down AND into
+## the screen (cell_to_world), mirrored here as an independent formula copy
+## (absolute tolerance 1e-3). Counts, winding, tints and UV continuity laws
+## are unchanged by the bend.
 ## Run with: godot --headless --path . --script res://tests/test_diorama.gd
 ## Expected output: DIORAMA TESTS: PASS
 
 const DigGridScript := preload("res://scripts/simulation/dig_grid.gd")
 const SoilBuilderScript := preload(
 	"res://scripts/presentation/soil_volume_builder.gd")
+const VaultDressingScript := preload(
+	"res://scripts/presentation/vault_dressing.gd")
 
 var test_count: int = 0
 var passed_count: int = 0
@@ -125,6 +131,81 @@ func _test_solid(g, x: int, y: int) -> bool:
 	return not g.is_open(x, y)
 
 
+# ------------------------------------------------- the bent mapping law ---
+# Independent copy of the Pandemonium tilt (soil_volume_builder.cell_to_world
+# / tilt_angle / face_point): rows above TILT_START_ROW stay vertical,
+# deeper rows bend up to DEPTH_TILT_MAX_DEG and recede TILT_PUSH into the
+# screen. Same summation order as the builder so the comparison is exact
+# up to float32 commit rounding.
+
+const EMIT_ORDER := [0, 1, 2, 0, 2, 3]   # quad corners TL,TR,BR,BL -> verts
+const POS_EPS := 1e-3                    # the bent-formula absolute tolerance
+
+
+func _t_angle(gy: int) -> float:
+	if gy <= SoilBuilderScript.TILT_START_ROW:
+		return 0.0
+	var t: float = clampf(
+		float(gy - SoilBuilderScript.TILT_START_ROW)
+			/ float(DigGridScript.DEPTH - SoilBuilderScript.TILT_START_ROW),
+		0.0, 1.0)
+	return deg_to_rad(SoilBuilderScript.DEPTH_TILT_MAX_DEG * t)
+
+
+func _t_centre(gx: int, gy: int) -> Vector3:
+	var c: float = DigGridScript.CELL
+	var a := _t_angle(gy)
+	var half := (gy + 0.5) * c
+	return Vector3((gx + 0.5) * c, -half * cos(a),
+		-half * sin(a) * SoilBuilderScript.TILT_PUSH)
+
+
+## Grid vertex shared by cells (x-1..x, y-1..y): the average of the four
+## adjacent cell centres (the builder's _corner law).
+func _t_corner(gx: int, gy: int) -> Vector3:
+	var c := Vector3.ZERO
+	for d in [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(0, 0)]:
+		c += _t_centre(gx + d.x, gy + d.y)
+	return c * 0.25
+
+
+## Point on the tilted cut face at fractional grid-corner coordinates (the
+## builder's face_point law: bands are planar parallelograms).
+func _t_face_pt(gxf: float, gyf: float) -> Vector3:
+	var gx0 := floori(gxf)
+	var gy0 := floori(gyf)
+	var top := _t_corner(gx0, gy0)
+	var down := _t_corner(gx0, gy0 + 1) - top
+	return top + Vector3((gxf - float(gx0)) * DigGridScript.CELL, 0.0, 0.0) \
+		+ down * (gyf - float(gy0))
+
+
+## A cell's four cut-face corners: TL, TR, BR, BL (grid-corner law).
+func _cell_corners(gx: int, gy: int, off := Vector3.ZERO) -> Array:
+	return [_t_corner(gx, gy) + off, _t_corner(gx + 1, gy) + off,
+		_t_corner(gx + 1, gy + 1) + off, _t_corner(gx, gy + 1) + off]
+
+
+## Do the quad's 6 vertices match the expected 4-corner pattern in the
+## builder's emission order?
+func _verts_match(q: Dictionary, corners: Array) -> bool:
+	var v: Array = q["v"]
+	if v.size() != 6:
+		return false
+	for k in range(6):
+		if (v[k] as Vector3).distance_to(corners[EMIT_ORDER[k]]) > POS_EPS:
+			return false
+	return true
+
+
+## First quad whose vertices match the expected corner pattern ({} if none).
+func _quad_matching(quads: Array, corners: Array) -> Dictionary:
+	for q in quads:
+		if _verts_match(q, corners):
+			return q
+	return {}
+
+
 ## Open-cell edge count toward solid neighbours (one wall per edge).
 func _boundary_edges(g) -> int:
 	var n := 0
@@ -189,21 +270,24 @@ func _quad_max(q: Dictionary, axis: int) -> float:
 	return m
 
 
-func _is_plane_z1(q: Dictionary) -> bool:
-	if not _normal_near(_quad_normal(q), Vector3(0, 0, 1)):
-		return false
-	for v in q["v"]:
-		if absf(v.z) > EPS:
-			return false
-	return true
+## Cut face family: +Z normal. The bend moves the flat band's z to 0 (rows
+## <= TILT_START_ROW) and recedes below — front cells are separated from
+## caps by the surface line (caps ride +y above it), so y decides.
+func _is_plus_z(q: Dictionary) -> bool:
+	return _normal_near(_quad_normal(q), Vector3(0, 0, 1))
 
 
 func _is_front_cell(q: Dictionary) -> bool:
-	return _is_plane_z1(q) and _quad_max(q, 1) <= EPS
+	return _is_plus_z(q) and _quad_max(q, 1) <= EPS
 
 
 func _is_cap(q: Dictionary) -> bool:
-	return _is_plane_z1(q) and _quad_min(q, 1) >= -EPS
+	if not _is_plus_z(q) or _quad_min(q, 1) < -EPS:
+		return false
+	for v in q["v"]:   # caps live on the vertical band — still flat z = 0
+		if absf(v.z) > EPS:
+			return false
+	return true
 
 
 func _quad_by_normal(quads: Array, n: Vector3) -> Array:
@@ -214,28 +298,8 @@ func _quad_by_normal(quads: Array, n: Vector3) -> Array:
 	return out
 
 
-## First quad on the given plane (every vertex at coordinate `val` along
-## `axis`) whose normal matches `n`. Returns {} when absent.
-func _find_quad(quads: Array, n: Vector3, axis: int, val: float) -> Dictionary:
-	for q in quads:
-		if not _normal_near(_quad_normal(q), n):
-			continue
-		var on_plane := true
-		for v in q["v"]:
-			if absf(v[axis] - val) > EPS:
-				on_plane = false
-				break
-		if on_plane:
-			return q
-	return {}
-
-
 func _front_quad_of(mesh: ArrayMesh, x: int, y: int) -> Dictionary:
-	for q in _quads(mesh, 0):
-		if _is_front_cell(q) and absf(_quad_min(q, 0) - float(x)) <= EPS \
-				and absf(_quad_max(q, 1) + float(y)) <= EPS:
-			return q
-	return {}
+	return _quad_matching(_quads(mesh, 0), _cell_corners(x, y))
 
 
 func _rh_normal(q: Dictionary) -> Vector3:
@@ -279,24 +343,40 @@ func test_winding_matches_quadmesh_oracle() -> void:
 	var mesh = bld.build(g)
 	var q0 := _quads(mesh, 0)
 	var q1 := _quads(mesh, 1)
+	# Every family is found by its exact bent-formula corner pattern (the
+	# tilt moves y/z, so flat-plane coordinates no longer identify quads).
+	var back := Vector3(0, 0, -SoilBuilderScript.Z_DEPTH_CELLS)
+	var c_tlf := _t_corner(0, 0)
+	var c_trf := _t_corner(DigGridScript.WIDTH, 0)
+	var c_blf := _t_corner(0, DigGridScript.DEPTH)
+	var c_brf := _t_corner(DigGridScript.WIDTH, DigGridScript.DEPTH)
+	var sc := _cell_corners(30, 20)   # the carved single cell: TL,TR,BR,BL
 	var cases := [
-		["cut face (+Z)", q0[0], Vector3(0, 0, 1)],
-		["cap strip (+Z)", _first_cap(q0), Vector3(0, 0, 1)],
-		["left frame (-X)", _find_quad(q0, Vector3(-1, 0, 0), 0, 0.0),
-			Vector3(-1, 0, 0)],
-		["right frame (+X)", _find_quad(q0, Vector3(1, 0, 0), 0, 64.0),
-			Vector3(1, 0, 0)],
-		["bottom frame (-Y)", _find_quad(q0, Vector3(0, -1, 0), 1, -32.0),
-			Vector3(0, -1, 0)],
-		["interior back wall (+Z)", _find_quad(q1, Vector3(0, 0, 1), 2, -2.5),
+		["cut face (+Z)", _quad_matching(q0, _cell_corners(0, 0)),
 			Vector3(0, 0, 1)],
-		["east wall (-X)", _find_quad(q1, Vector3(-1, 0, 0), 0, 31.0),
+		["cap strip (+Z)", _first_cap(q0), Vector3(0, 0, 1)],
+		["left frame (-X)",
+			_quad_matching(q0, [c_tlf + back, c_tlf, c_blf, c_blf + back]),
 			Vector3(-1, 0, 0)],
-		["west wall (+X)", _find_quad(q1, Vector3(1, 0, 0), 0, 30.0),
+		["right frame (+X)",
+			_quad_matching(q0, [c_trf, c_trf + back, c_brf + back, c_brf]),
 			Vector3(1, 0, 0)],
-		["floor (+Y)", _find_quad(q1, Vector3(0, 1, 0), 1, -21.0),
+		["bottom frame (-Y)",
+			_quad_matching(q0, [c_blf, c_brf, c_brf + back, c_blf + back]),
+			Vector3(0, -1, 0)],
+		["interior back wall (+Z)",
+			_quad_matching(q1, _cell_corners(2, 4, back)), Vector3(0, 0, 1)],
+		["east wall (-X)",
+			_quad_matching(q1, [sc[1] + back, sc[1], sc[2], sc[2] + back]),
+			Vector3(-1, 0, 0)],
+		["west wall (+X)",
+			_quad_matching(q1, [sc[0], sc[0] + back, sc[3] + back, sc[3]]),
+			Vector3(1, 0, 0)],
+		["floor (+Y)",
+			_quad_matching(q1, [sc[3] + back, sc[2] + back, sc[2], sc[3]]),
 			Vector3(0, 1, 0)],
-		["ceiling (-Y)", _find_quad(q1, Vector3(0, -1, 0), 1, -20.0),
+		["ceiling (-Y)",
+			_quad_matching(q1, [sc[0], sc[1], sc[1] + back, sc[0] + back]),
 			Vector3(0, -1, 0)],
 	]
 	for case_ in cases:
@@ -344,11 +424,17 @@ func test_frame_quads() -> void:
 	assert_equal(left.size(), 1, "test_left_frame_single_quad")
 	assert_equal(right.size(), 1, "test_right_frame_single_quad")
 	assert_equal(bottom.size(), 1, "test_bottom_frame_single_quad")
+	# The bend pulls the frame's bottom corners up and INTO the screen; the
+	# expected values come from the same corner law.
+	var back := Vector3(0, 0, -SoilBuilderScript.Z_DEPTH_CELLS)
+	var c_blf := _t_corner(0, DigGridScript.DEPTH)
 	if left.size() == 1:
 		var q: Dictionary = left[0]
 		assert_near(_quad_max(q, 1), 0.0, EPS, "test_left_frame_tops_at_surface")
-		assert_near(_quad_min(q, 1), -32.0, EPS, "test_left_frame_bottom_row")
-		assert_near(_quad_min(q, 2), -2.5, EPS, "test_left_frame_depth_back")
+		assert_near(_quad_min(q, 1), _t_corner(0, DigGridScript.DEPTH).y,
+			POS_EPS, "test_left_frame_bottom_row")
+		assert_near(_quad_min(q, 2), c_blf.z + back.z, POS_EPS,
+			"test_left_frame_depth_back")
 	if bottom.size() == 1:
 		var q: Dictionary = bottom[0]
 		assert_near(_quad_min(q, 0), 0.0, EPS, "test_bottom_frame_left_edge")
@@ -420,36 +506,44 @@ func test_bedrock_tint() -> void:
 	var bld = SoilBuilderScript.new()
 	var mesh = bld.build(g)
 	var bed_rows := 0
-	var cool_seen := false
-	for q in _quads(mesh, 0):
-		if not _is_front_cell(q):
-			continue
-		var row := int(round(-_quad_max(q, 1)))
-		if row >= DigGridScript.DEPTH - DigGridScript.BEDROCK_ROWS:
-			bed_rows += 1
-			for k in range(6):
-				var v: Vector3 = q["v"][k]
-				var c: Color = q["c"][k]
-				# independent copy of the documented law: depth shade x cool tint
-				var s: float = 1.0 - SoilBuilderScript.SOIL_DEPTH_DARKEN \
-					* clampf(-v.y / 32.0, 0.0, 1.0)
-				var expect := Color(
-					SoilBuilderScript.COL_BEDROCK_TINT.r * s,
-					SoilBuilderScript.COL_BEDROCK_TINT.g * s,
-					SoilBuilderScript.COL_BEDROCK_TINT.b * s, 1.0)
-				assert_true(_color_near(c, expect, COLOR_QUANT),
-					"test_bedrock_front_tint_row_%d" % row, str(c) + " vs " + str(expect))
-				cool_seen = true
-		elif row == 15:
-			for k in range(6):
-				var v: Vector3 = q["v"][k]
-				var c: Color = q["c"][k]
-				var s: float = 1.0 - SoilBuilderScript.SOIL_DEPTH_DARKEN \
-					* clampf(-v.y / 32.0, 0.0, 1.0)
-				assert_near(c.r, s, COLOR_QUANT, "test_soil_front_shade_row_15")
-				assert_near(c.g, s, COLOR_QUANT, "test_soil_front_shade_green_row_15")
+	var row15 := 0
+	# The bend means world y no longer maps 1:1 to the grid row, so cells are
+	# identified by their corner pattern and the row comes from the loop.
+	for y in range(DigGridScript.DEPTH):
+		for x in range(DigGridScript.WIDTH):
+			if g.is_open(x, y):
+				continue
+			var q := _front_quad_of(mesh, x, y)
+			assert_true(not q.is_empty(),
+				"test_front_quad_present_%d_%d" % [x, y])
+			if q.is_empty():
+				continue
+			if y >= DigGridScript.DEPTH - DigGridScript.BEDROCK_ROWS:
+				bed_rows += 1
+				for k in range(6):
+					var v: Vector3 = q["v"][k]
+					var c: Color = q["c"][k]
+					# independent copy of the documented law: depth shade x cool tint
+					var s: float = 1.0 - SoilBuilderScript.SOIL_DEPTH_DARKEN \
+						* clampf(-v.y / 32.0, 0.0, 1.0)
+					var expect := Color(
+						SoilBuilderScript.COL_BEDROCK_TINT.r * s,
+						SoilBuilderScript.COL_BEDROCK_TINT.g * s,
+						SoilBuilderScript.COL_BEDROCK_TINT.b * s, 1.0)
+					assert_true(_color_near(c, expect, COLOR_QUANT),
+						"test_bedrock_front_tint_row_%d" % y,
+						str(c) + " vs " + str(expect))
+			elif y == 15:
+				row15 += 1
+				for k in range(6):
+					var v: Vector3 = q["v"][k]
+					var c: Color = q["c"][k]
+					var s: float = 1.0 - SoilBuilderScript.SOIL_DEPTH_DARKEN \
+						* clampf(-v.y / 32.0, 0.0, 1.0)
+					assert_near(c.r, s, COLOR_QUANT, "test_soil_front_shade_row_15")
+					assert_near(c.g, s, COLOR_QUANT, "test_soil_front_shade_green_row_15")
 	assert_equal(bed_rows, 128, "test_both_bedrock_rows_faced")
-	assert_true(cool_seen, "test_bedrock_tint_actually_checked")
+	assert_true(row15 > 0, "test_row15_shade_actually_checked")
 
 
 func test_uv_continuity_and_float_law() -> void:
@@ -468,6 +562,10 @@ func test_uv_continuity_and_float_law() -> void:
 	for k in range(6):
 		if absf(qa["v"][k].x - 41.0) <= EPS:
 			ua.append(qa["uv"][k])
+			# world-space UV law on the BENT mesh: uv derives from the same
+			# corner positions (float division; the tilt moved y, uv follows)
+			assert_near(qa["uv"][k].y, qa["v"][k].y / SoilBuilderScript.SOIL_TILE_M,
+				1e-6, "test_uv_from_bent_corner_y")
 		if absf(qb["v"][k].x - 41.0) <= EPS:
 			ub.append(qb["uv"][k])
 	assert_equal(ua.size(), 3, "test_shared_edge_three_verts_a")
@@ -508,43 +606,58 @@ func test_interior_quad_counts() -> void:
 		"test_interior_vertex_count")
 
 
+## Surface 1 emitted exactly once per boundary: every open cell must carry
+## its back wall and one wall per solid neighbour, found by the bent corner
+## pattern, and the total must account for EVERY interior quad.
 func test_no_boundary_double_emit() -> void:
 	var g = _scenario_grid()
 	var bld = SoilBuilderScript.new()
 	var mesh = bld.build(g)
+	var q1 := _quads(mesh, 1)
+	var back := Vector3(0, 0, -SoilBuilderScript.Z_DEPTH_CELLS)
 	var keys := {}
-	for q in _quads(mesh, 1):
-		var n := _quad_normal(q)
-		var key := ""
-		if n.z > 0.5:
-			# back wall: one per open cell
-			key = "back_%d_%d" % [int(round(q["v"][0].x)),
-				int(round(-_quad_max(q, 1)))]
-		elif absf(n.x) > 0.5:
-			var wx := _quad_min(q, 0)
-			var row := int(round(-_quad_max(q, 1)))
-			var k := int(round(wx))
-			var open_col := k - 1 if n.x < 0 else k
-			var solid_col := k if n.x < 0 else k - 1
-			assert_false(_test_solid(g, open_col, row),
-				"test_wall_open_side_is_open_x_%s" % key, str(wx))
-			assert_true(_test_solid(g, solid_col, row),
-				"test_wall_solid_side_is_solid_x_%s" % key, str(wx))
-			key = "v_%d_%d_%d" % [k, row, 1 if n.x > 0 else -1]
-		else:
-			var wy := _quad_min(q, 1)
-			var col := int(round(_quad_min(q, 0)))
-			var r := int(round(-wy))
-			var open_row := r - 1 if n.y > 0 else r
-			var solid_row := r if n.y > 0 else r - 1
-			assert_false(_test_solid(g, col, open_row),
-				"test_wall_open_side_is_open_y", str(wy))
-			assert_true(_test_solid(g, col, solid_row),
-				"test_wall_solid_side_is_solid_y", str(wy))
-			key = "h_%d_%d_%d" % [col, r, 1 if n.y > 0 else -1]
-		assert_false(keys.has(key), "test_boundary_emitted_once_" + key)
-		keys[key] = true
+	for y in range(DigGridScript.DEPTH):
+		for x in range(DigGridScript.WIDTH):
+			if not g.is_open(x, y):
+				continue
+			var c := _cell_corners(x, y)   # TL, TR, BR, BL
+			var walls := {
+				"back_%d_%d" % [x, y]: _cell_corners(x, y, back),
+				"e_%d_%d" % [x, y]: [c[1] + back, c[1], c[2], c[2] + back],
+				"w_%d_%d" % [x, y]: [c[0], c[0] + back, c[3] + back, c[3]],
+				"f_%d_%d" % [x, y]: [c[3] + back, c[2] + back, c[2], c[3]],
+				"c_%d_%d" % [x, y]: [c[0], c[1], c[1] + back, c[0] + back],
+			}
+			for fam in walls.keys():
+				if not _test_solid_edge(g, x, y, fam):
+					continue
+				var key: String = fam
+				assert_false(keys.has(key),
+					"test_boundary_emitted_once_" + key)
+				var q := _quad_matching(q1, walls[fam])
+				assert_true(not q.is_empty(),
+					"test_wall_present_" + key)
+				keys[key] = true
 	assert_true(keys.size() >= 32, "test_interior_keys_present")
+	assert_equal(keys.size(), q1.size(),
+		"test_every_interior_quad_accounted")
+
+
+## Does cell (x,y) owe a wall of family `fam` (back/e/w/f/c) under the
+## earth-continues law? The open/solid sides come straight from the grid.
+func _test_solid_edge(g, x: int, y: int, fam: String) -> bool:
+	match fam.substr(0, 1):
+		"b":
+			return true
+		"e":
+			return _test_solid(g, x + 1, y)
+		"w":
+			return _test_solid(g, x - 1, y)
+		"f":
+			return _test_solid(g, x, y + 1)
+		"c":
+			return _test_solid(g, x, y - 1)
+	return false
 
 
 ## Test-side copy of the classification rule (>= 2 open 4-neighbours, or a
@@ -602,17 +715,10 @@ func test_chamber_tunnel_colors() -> void:
 			var rule := _rule_is_chamber(g, x, y)
 			assert_true(bld.is_chamber(g, x, y) == rule,
 				"test_builder_matches_classification_rule_%d_%d" % [x, y])
-			# back wall of this cell: +Z plane at z=-2.5 spanning the cell rect
-			var back := {}
-			for q in q1:
-				if not _normal_near(_quad_normal(q), Vector3(0, 0, 1)):
-					continue
-				if absf(_quad_min(q, 2) + SoilBuilderScript.Z_DEPTH_CELLS) > EPS:
-					continue
-				if absf(_quad_min(q, 0) - float(x)) <= EPS \
-						and absf(_quad_max(q, 1) + float(y)) <= EPS:
-					back = q
-					break
+			# back wall of this cell: the cell's bent corners, one block
+			# depth behind the face
+			var back := _quad_matching(q1, _cell_corners(x, y,
+				Vector3(0, 0, -SoilBuilderScript.Z_DEPTH_CELLS)))
 			assert_true(not back.is_empty(),
 				"test_back_wall_found_%d_%d" % [x, y])
 			if back.is_empty():
@@ -741,8 +847,16 @@ func test_view_integration() -> void:
 		"test_grass_strip_kept")
 	assert_true(view.get_node_or_null("SpoilMounds") != null,
 		"test_spoil_mounds_kept")
+	# the vault dresses the carved regions: node present, within budget
+	assert_true(view.get_node_or_null("VaultDressing") != null,
+		"test_vault_dressing_node")
+	var vault = view.get_node_or_null("VaultDressing")
+	if vault != null:
+		assert_true(vault.get_child_count() <= VaultDressingScript.DRESS_MAX_PIECES,
+			"test_vault_dressing_within_budget",
+			str(vault.get_child_count()) + " pieces")
 	# the underground ink loop must be alive: every scenario boundary edge
-	# (28) plus turf/cap/frame lines, all at INK_Z
+	# plus turf/cap/frame lines, riding the TILTED face (lifted INK_Z)
 	var ink = view.get_node_or_null("BoundaryInk")
 	assert_true(ink != null and ink.mesh != null, "test_boundary_ink_exists")
 	if ink != null and ink.mesh != null:
@@ -750,11 +864,22 @@ func test_view_integration() -> void:
 		var iv: PackedVector3Array = ia[Mesh.ARRAY_VERTEX]
 		assert_true(iv.size() >= 32 * 6, "test_underground_ink_quads_present",
 			"vertex count " + str(iv.size()))
-		var on_plane := true
+		var min_z := INF
+		var in_front := false
 		for v in iv:
-			if absf(v.z - ViewScript.INK_Z) > 1e-6:
-				on_plane = false
-		assert_true(on_plane, "test_ink_hugs_face_plane", "vertex off INK_Z")
+			min_z = minf(min_z, v.z)
+			if v.z > ViewScript.INK_Z + 1e-6:
+				in_front = true
+		assert_false(in_front, "test_ink_never_pokes_past_the_face")
+		# the deepest ink is the bottom cut line riding the bend: the face
+		# point just below grid line DEPTH, lifted INK_Z
+		var ht: float = ViewScript.INK_T * 0.5 / DigGridScript.CELL
+		var deepest_expected: float = _t_face_pt(1.0,
+			float(DigGridScript.DEPTH) + ht).z + ViewScript.INK_Z
+		assert_near(min_z, deepest_expected, POS_EPS,
+			"test_ink_rides_the_bent_face")
+		assert_true(min_z < -1.0, "test_ink_follows_the_tilt_deep",
+			"min ink z " + str(min_z))
 	# dirty ticks swap the whole mesh (full rebuild is the accepted pattern)
 	var old_mesh = soil.mesh
 	g.carve(50, 12)
