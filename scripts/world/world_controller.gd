@@ -97,6 +97,11 @@ var game_over := false
 var title_shown := false
 var _result_panel: Panel
 
+# NN Simulator (spec 2026-12-12 §5, jam centerpiece, lane SCOPE): TAB over
+# the current selection opens the brain view (layer 22 — below the intro
+# comic 25, above the title gate 20).
+var nn_scope  # NNScope — untyped like cutaway/dig_grid (class-cache ordering law)
+
 func _initialize() -> void:
     # Get node references (set by bootstrap)
     if not terrain_mesh:
@@ -469,6 +474,15 @@ func _setup_cutaway() -> void:
     # Dress the surface diorama: grass strip, prop bands, mounds, food
     # markers, fauna (all cutaway-only).
     _build_diorama_surface()
+
+    # NN Simulator (spec §5, lane SCOPE): created with the cutaway stage; it
+    # reads the live selection through the controller's own _get_selected_ants,
+    # so its TAB toggle can only ever open over a real selection.
+    var scope_script: Script = load("res://scripts/presentation/nn_scope.gd")
+    if scope_script:
+        nn_scope = scope_script.new()
+        nn_scope.selection_provider = Callable(self, "_get_selected_ants")
+        add_child(nn_scope)
 
 func cutaway_surface_y(sim_x: float) -> float:
     # Sim x → grid column → the walkable surface top (visual height).
@@ -1167,6 +1181,10 @@ func _push_selection_to_hud() -> void:
                 AntState.Caste.keys()[ant.caste],
                 AntState.Species.keys()[ant.species]])
     hud.set_selection(ids, details)
+    # NN scope feed (lane SCOPE): an OPEN simulator view follows the
+    # selection (the view never opens from here — TAB owns opening).
+    if nn_scope:
+        nn_scope.on_selection(ids)
 
 func get_height_at(world_pos: Vector3) -> float:
     # GSCL fix 12-11: cell size was int/int = 0 → division by zero →

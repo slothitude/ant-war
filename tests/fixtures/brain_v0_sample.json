@@ -1,0 +1,18 @@
+{
+  "format": "brain_v0",
+  "name": "sample-forager-00",
+  "role": "worker",
+  "inputs": ["a", "b"],
+  "layers": [2, 2, 2],
+  "hidden_activation": "relu",
+  "output_activation": "softmax",
+  "outputs": ["FORAGE", "IDLE"],
+  "weights": {
+    "l0": [[1.0, 0.0], [0.0, 1.0]],
+    "l1": [[1.0, 0.0], [0.0, 1.0]]
+  },
+  "biases": {
+    "l0": [0.0, 0.0],
+    "l1": [0.0, 0.0]
+  }
+}
