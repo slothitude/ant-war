@@ -254,3 +254,13 @@ tries to go back to the queen to make the permanent map of the world."
   alive with traffic, choose what's worth renewing, starve a rival's
   news (kill its relays before the address reaches their queen), and
   the espionage game of §11 (crack their encoding, poison their map).
+
+- **SCOUTS ARE THE KEYSTONE (owner, 12-12: "scout ants play very
+  important roles")**: scouts are the DISCOVERY caste — every address
+  in the queen's permanent map begins as a scout's sweep. Kill the
+  scouts and a colony's news stops: the map goes stale at the nest's
+  edge, the rifles have nothing to aim at. Scouts are therefore high-
+  value targets (hunting them is blinding the enemy — the espionage
+  war of §11) and high-value protectors (a screen between your scouts
+  and their soldiers is information security). Scout loss = information
+  death; scout survival = the colony's eyes.
