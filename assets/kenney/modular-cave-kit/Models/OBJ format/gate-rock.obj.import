@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://b3vlle1vvds4y"
+path="res://.godot/imported/gate-rock.obj-58c1adcab4052f9f129a17d48155ecb0.mesh"
+
+[deps]
+
+files=["res://.godot/imported/gate-rock.obj-58c1adcab4052f9f129a17d48155ecb0.mesh"]
+
+source_file="res://assets/kenney/modular-cave-kit/Models/OBJ format/gate-rock.obj"
+dest_files=["res://.godot/imported/gate-rock.obj-58c1adcab4052f9f129a17d48155ecb0.mesh", "res://.godot/imported/gate-rock.obj-58c1adcab4052f9f129a17d48155ecb0.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

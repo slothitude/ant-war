@@ -14,6 +14,50 @@ const CUTAWAY := true
 const CUTAWAY_VIEW_Z := 1.2      # ants float just in front of the soil faces
 const CUTAWAY_X_OFF := 32.0      # sim x∈[-32,32] maps to grid x∈[0,64]
 
+# --- Surface diorama (spec 2026-12-12 §5, lane YARD) -------------------------
+const DIORAMA_FRONT_Z := 0.6        # grass strip's nearest edge (camera side of the face plane)
+const DIORAMA_BACK_DEPTH := -16.0   # back edge z (signed; spec: "back edge at z ≈ -16")
+const DIORAMA_ROWS := 8             # depth segments front → back
+const DIORAMA_BACK_DROP := 0.4      # back edge relaxes this far below the front line
+const DIORAMA_BACK_NOISE := 0.18    # light noise on the relaxed back line (m)
+const DIORAMA_UV_SCALE := 2.0       # soil bake repeats every 2 m across the grass strip
+const DIORAMA_X_MARGIN := 2.0       # keep props/plane off the very edges of x∈[0,64]
+const GRASS_ALBEDO := Color(0.42, 0.52, 0.30)   # soil bake, green-shifted
+
+# Prop bands (z in metres behind the face plane; heights in metres).
+const DIORAMA_NEAR_Z := Vector2(-1.6, -4.0)
+const DIORAMA_MID_Z := Vector2(-4.0, -9.0)
+const DIORAMA_FAR_Z := Vector2(-9.0, -15.0)
+const DIORAMA_NEAR_COUNT := 24
+const DIORAMA_MID_COUNT := 20
+const DIORAMA_FAR_COUNT := 16       # 60 total — spec budget 40–70
+const DIORAMA_NEAR_H := Vector2(0.25, 1.2)   # nothing tall up front
+const DIORAMA_MID_H := Vector2(0.8, 2.4)
+const DIORAMA_FAR_H := Vector2(4.0, 8.0)
+const DIORAMA_MID_DEAD_TREE_H := 4.0
+const DIORAMA_MID_DEAD_TREE_SCALE := Vector2(0.5, 0.7)  # spec: dead trees ride 0.5–0.7 of base
+const DIORAMA_COLONY_CLEAR := 4.0   # metres either side of a nest mouth kept clear (sightlines)
+const DIORAMA_PROP_LAYER := 0       # colliders off: diorama props never enter the pick
+
+# Colony mounds (spec §5) — squashed spoil lumps on the grass plane.
+const MOUND_PLAYER_COL := 20
+const MOUND_ENEMY_COL := 44
+const MOUND_Z := -1.2
+const MOUND_R := 1.6
+const MOUND_H := 0.55
+const MOUND_ALBEDO := Color(0.42, 0.29, 0.16)  # = UndergroundView's spoil colour
+
+# Food markers (spec §5: foraging must read on the ant plane).
+const FOOD_Z := CUTAWAY_VIEW_Z
+const FOOD_REFRESH_SEC := 1.0
+const FOOD_MARKER_R := 0.26
+const FOOD_MARKER_ALBEDO := Color(0.85, 0.62, 0.25)
+
+# Fauna re-band (fauna_field.gd's Z bounds are file consts, not injectable —
+# the cutaway pass narrows the instances here instead). Stored (min, max)
+# because it feeds clampf; the prop bands above stay (near_z, far_z).
+const DIORAMA_FAUNA_Z := Vector2(-14.0, -2.0)
+
 @export var terrain_size: Vector2i = Vector2i(200, 200)
 @export var terrain_resolution: int = 512
 @export var seed: int = 1337
@@ -39,6 +83,14 @@ var dig_grid  # DigGrid — untyped like UndergroundView (class cache ordering)
 var cutaway  # UndergroundView
 var cut_cam: CutawayCamera
 var cut_picker: StaticBody3D
+var _dig_script  # loaded dig_grid.gd — CELL/WIDTH/DEPTH consts (see _setup_cutaway)
+
+# Surface diorama (lane YARD, spec §5)
+var _diorama_root: Node3D
+var _diorama_noise := FastNoiseLite.new()
+var _food_markers: Dictionary = {}   # FoodSource id -> MeshInstance3D
+var _food_marker_mesh: SphereMesh
+var _food_t := FOOD_REFRESH_SEC      # fire the first marker sync immediately
 
 # Match flow (jam slice): title gate + victory/defeat referee overlay
 var game_over := false
@@ -91,8 +143,8 @@ func _initialize() -> void:
         add_child(fauna)
         fauna.setup(func(x: float, z: float) -> float:
             return get_height_at(Vector3(x, 0.0, z)), seed + 7)
-    _setup_lighting()
-    _setup_environment()
+        _setup_lighting()
+        _setup_environment()
     _load_ant_scene()
     # GSCL fix 12-11: connect BEFORE spawning — ants spawned before the
     # signals existed produced zero visual nodes.
@@ -237,6 +289,10 @@ func _generate_terrain() -> void:
     ground_collision.add_child(collision_shape)
 
 func _setup_lighting() -> void:
+    # Env consolidation (spec §5): the cutaway stage (UndergroundView) owns
+    # env + lights. Guarded here too so these can never run in cutaway mode.
+    if CUTAWAY:
+        return
     directional_light.light_color = Color(1.0, 0.95, 0.85)
     directional_light.light_energy = 2.5
     directional_light.light_size = 0.1
@@ -255,6 +311,10 @@ func _setup_lighting() -> void:
     add_child(fill_light)
 
 func _setup_environment() -> void:
+    # Env consolidation (spec §5): the controller's duplicate environment is
+    # retired in cutaway mode — UndergroundView's WorldEnvironment applies.
+    if CUTAWAY:
+        return
     var env = Environment.new()
     env.background_mode = Environment.BG_SKY
     var sky = Sky.new()
@@ -339,6 +399,7 @@ func _setup_cutaway() -> void:
     var UndergroundViewScript := load(
         "res://scripts/presentation/underground_view.gd")
     dig_grid = DigGridScript.new()
+    _dig_script = DigGridScript   # kept for CELL/WIDTH consts in the diorama
 
     # Player nest: entrance shaft near the left third + brood/granary
     # chambers, per the design (colony spreads downward).
@@ -383,9 +444,286 @@ func _setup_cutaway() -> void:
     add_child(cut_cam)
     cut_cam.make_current()
 
+    # Spec §5 retired list: the controller's own sun is a "third light" in
+    # cutaway mode — UndergroundView owns env + lights, so the injected
+    # DirectionalLight goes dark here (top-down keeps it).
+    if directional_light:
+        directional_light.visible = false
+
+    # Dress the surface diorama: grass strip, prop bands, mounds, food
+    # markers, fauna (all cutaway-only).
+    _build_diorama_surface()
+
 func cutaway_surface_y(sim_x: float) -> float:
     # Sim x → grid column → the walkable surface top (visual height).
     return cutaway._cap_top_y(sim_x + CUTAWAY_X_OFF)
+
+# ---------------------------------------------------- surface diorama ----
+# Spec 2026-12-12 §5/§6 (lane YARD). Everything here is cutaway-only: the
+# top-down path keeps _generate_terrain + _scatter_nature + its own env.
+
+func _build_diorama_surface() -> void:
+    if not CUTAWAY or cutaway == null:
+        return
+    # Same noise recipe as underground_view._noise (its _ready) so the
+    # duplicated swell formula below samples identically.
+    _diorama_noise.seed = 20261212
+    _diorama_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+    _diorama_noise.frequency = 0.55
+    _diorama_root = Node3D.new()
+    _diorama_root.name = "DioramaSurface"
+    add_child(_diorama_root)
+    _build_grass_plane()
+    _scatter_diorama_props()
+    _build_colony_mounds()
+    _add_diorama_fauna()
+    # _food_t starts at FOOD_REFRESH_SEC so the first _process tick syncs
+    # the opening food sources without waiting a second.
+
+## DUPLICATED surface line. Authority: SoilVolumeBuilder.terrain_h /
+## .cap_height (soil_volume_builder.gd — the view's _cap_h delegates there).
+## The contract pins lane YARD to this file only, so the per-column swell
+## formula is copied, not shared — if the swell ever changes, change BOTH or
+## the grass strip's front edge will seam.
+## Returns world Y of the turf cap at world x (stepped per grid column; a
+## column whose row 0 is dug out has no cap — ground sits at row 0).
+func _diorama_front_y(wx: float) -> float:
+    if _dig_script == null:
+        return 0.0
+    var cell: float = _dig_script.CELL
+    var col := clampi(int(wx / cell), 0, int(_dig_script.WIDTH) - 1)
+    if dig_grid.is_open(col, 0):
+        return 0.0
+    var wcol: float = (col + 0.5) * cell
+    var h: float = 0.45 + 0.5 * sin(wcol * 0.16 + 1.7) \
+        + 0.45 * _diorama_noise.get_noise_2d(wcol * 0.9, 7.3)
+    return maxf(h, 0.0) * cell
+
+## The grass plane's height at (wx, wz): pinned to the cap-swell line at the
+## front edge, relaxing DIORAMA_BACK_DROP below it toward the back. This is
+## also the injected height fn for props and FaunaField.
+func _diorama_ground_y(wx: float, wz: float) -> float:
+    var front_y := _diorama_front_y(wx)
+    var t := clampf((DIORAMA_FRONT_Z - wz)
+        / (DIORAMA_FRONT_Z - DIORAMA_BACK_DEPTH), 0.0, 1.0)
+    var back_y := front_y - DIORAMA_BACK_DROP \
+        + DIORAMA_BACK_NOISE * _diorama_noise.get_noise_2d(wx * 0.33, wz * 0.61)
+    return lerpf(front_y, back_y, t)
+
+func _build_grass_plane() -> void:
+    var cell: float = _dig_script.CELL
+    var cols: int = _dig_script.WIDTH
+    var steps := DIORAMA_ROWS
+    var levels := steps + 1
+    var verts := {}
+    for gx in range(cols + 1):
+        var wx: float = gx * cell
+        for k in range(levels):
+            var wz := lerpf(DIORAMA_FRONT_Z, DIORAMA_BACK_DEPTH,
+                float(k) / float(steps))
+            # Front row rides the stepped cap line exactly (no seam); the
+            # back relaxes by the drop + light noise.
+            var y := _diorama_front_y(wx) if k == 0 else _diorama_ground_y(wx, wz)
+            verts[Vector2i(gx, k)] = Vector3(wx, y, wz)
+    var st := SurfaceTool.new()
+    st.begin(Mesh.PRIMITIVE_TRIANGLES)
+    for gx in range(cols):
+        for k in range(steps):
+            # Same winding family as _generate_terrain's proven up-facing
+            # ground quads: the NEAR edge plays that code's larger-z role.
+            var a: Vector3 = verts[Vector2i(gx, k + 1)]          # far left
+            var b: Vector3 = verts[Vector2i(gx + 1, k + 1)]      # far right
+            var c: Vector3 = verts[Vector2i(gx, k)]              # near left
+            var d: Vector3 = verts[Vector2i(gx + 1, k)]          # near right
+            for v in [a, b, c, b, d, c]:
+                st.set_normal(Vector3.UP)
+                st.set_uv(Vector2(v.x / DIORAMA_UV_SCALE, v.z / DIORAMA_UV_SCALE))
+                st.add_vertex(v)
+    var mi := MeshInstance3D.new()
+    mi.name = "DioramaGrass"
+    mi.mesh = st.commit()
+    mi.material_override = _create_diorama_grass_material()
+    _diorama_root.add_child(mi)
+
+func _scatter_diorama_props() -> void:
+    var rng := RandomNumberGenerator.new()
+    rng.seed = seed + 11
+    # NEAR band carries the sightline keep-out: nothing at all within
+    # DIORAMA_COLONY_CLEAR of either nest mouth (the mounds + food markers
+    # there must stay legible; "no tall props" — we clear everything, which
+    # is strictly stronger).
+    _spawn_prop_band(rng, DIORAMA_NEAR_COUNT, DIORAMA_NEAR_Z, DIORAMA_NEAR_H,
+        _diorama_near_palette(), true)
+    _spawn_prop_band(rng, DIORAMA_MID_COUNT, DIORAMA_MID_Z, DIORAMA_MID_H,
+        _diorama_mid_palette(), false)
+    _spawn_prop_band(rng, DIORAMA_FAR_COUNT, DIORAMA_FAR_Z, DIORAMA_FAR_H,
+        _diorama_far_palette(), false)
+
+func _spawn_prop_band(rng: RandomNumberGenerator, count: int, z_band: Vector2,
+        h_band: Vector2, palette: Array, colony_clear: bool) -> void:
+    for i in range(count):
+        var path: String = palette[rng.randi_range(0, palette.size() - 1)]
+        var x := DIORAMA_X_MARGIN
+        var z: float = lerpf(z_band.x, z_band.y, 0.5)
+        for _try in range(16):
+            x = rng.randf_range(DIORAMA_X_MARGIN, 64.0 - DIORAMA_X_MARGIN)
+            z = rng.randf_range(z_band.x, z_band.y)
+            if colony_clear and _near_colony_mouth(x):
+                continue
+            break
+        var h: float = lerpf(h_band.x, h_band.y, rng.randf())
+        if path.contains("DeadTree"):
+            # Spec: mid-band dead trees are scaled 0.5–0.7 of their base.
+            h = DIORAMA_MID_DEAD_TREE_H \
+                * rng.randf_range(DIORAMA_MID_DEAD_TREE_SCALE.x,
+                    DIORAMA_MID_DEAD_TREE_SCALE.y)
+        var pos := Vector3(x, _diorama_ground_y(x, z), z)
+        var inst := NatureLoader.spawn(_diorama_root, path, pos, h,
+            rng.randf_range(0.0, 360.0))
+        if inst:
+            _mark_diorama_prop(inst)
+
+## True when x sits within DIORAMA_COLONY_CLEAR of a nest mouth column.
+func _near_colony_mouth(x: float) -> bool:
+    var cell: float = _dig_script.CELL
+    return absf(x - MOUND_PLAYER_COL * cell) < DIORAMA_COLONY_CLEAR \
+        or absf(x - MOUND_ENEMY_COL * cell) < DIORAMA_COLONY_CLEAR
+
+func _mark_diorama_prop(inst: Node3D) -> void:
+    # Pick law (spec §6): diorama props never enter the pick. NatureLoader
+    # templates bake layer-1 trimesh colliders; each band copy drops to
+    # layer 0, and the "diorama_prop" prefix keeps them filterable by name.
+    inst.name = "diorama_prop_" + inst.name
+    for body in inst.find_children("*", "StaticBody3D", true, false):
+        body.collision_layer = DIORAMA_PROP_LAYER
+        body.collision_mask = 0
+
+func _diorama_near_palette() -> Array:
+    # Nothing tall: pebbles, mushrooms, tufts, small rocks.
+    var MK := NatureLoader.MEGAKIT
+    var KK := NatureLoader.KAYKIT
+    return [
+        MK + "Pebble_Round_1.gltf", MK + "Pebble_Round_2.gltf",
+        MK + "Pebble_Round_3.gltf",
+        MK + "Mushroom_Common.gltf", MK + "Mushroom_Laetiporus.gltf",
+        MK + "Grass_Common_Tall.gltf",
+        KK + "Rock_1_A_Color1.gltf", KK + "Rock_3_A_Color1.gltf",
+    ]
+
+func _diorama_mid_palette() -> Array:
+    # Bushes, ferns, medium rocks, dead trees (scaled 0.5–0.7).
+    var MK := NatureLoader.MEGAKIT
+    var KK := NatureLoader.KAYKIT
+    return [
+        MK + "Bush_Common_Flowers.gltf", MK + "Bush_Common.gltf",
+        KK + "Bush_1_A_Color1.gltf", KK + "Bush_4_A_Color1.gltf",
+        MK + "Fern_1.gltf",
+        MK + "Rock_Medium_1.gltf", MK + "Rock_Medium_2.gltf",
+        MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf",
+    ]
+
+func _diorama_far_palette() -> Array:
+    # Backdrop canopy: full-size trees + twisted heroes.
+    var MK := NatureLoader.MEGAKIT
+    var KK := NatureLoader.KAYKIT
+    return [
+        MK + "CommonTree_2.gltf", MK + "CommonTree_3.gltf",
+        MK + "CommonTree_5.gltf",
+        KK + "Tree_1_A_Color1.gltf", KK + "Tree_2_B_Color1.gltf",
+        MK + "TwistedTree_3.gltf", MK + "TwistedTree_1.gltf",
+    ]
+
+func _build_colony_mounds() -> void:
+    _build_one_mound(MOUND_PLAYER_COL, "ColonyMoundPlayer")
+    _build_one_mound(MOUND_ENEMY_COL, "ColonyMoundEnemy")
+
+## A squashed spoil lump (the same "blob on the line" approach UndergroundView
+## uses for spoil mounds), half-buried on the grass plane.
+func _build_one_mound(col: int, mound_name: String) -> void:
+    var cell: float = _dig_script.CELL
+    var x: float = col * cell
+    var mi := MeshInstance3D.new()
+    mi.name = mound_name
+    var sm := SphereMesh.new()
+    sm.radius = 1.0
+    sm.height = 2.0
+    sm.radial_segments = 20
+    sm.rings = 10
+    mi.mesh = sm
+    mi.material_override = _flat_toon_material(MOUND_ALBEDO)
+    _diorama_root.add_child(mi)
+    mi.position = Vector3(x, _diorama_ground_y(x, MOUND_Z), MOUND_Z)
+    mi.scale = Vector3(MOUND_R, MOUND_H, MOUND_R)
+    NatureLoader.add_outline(mi, 0.02)
+
+func _flat_toon_material(col: Color) -> StandardMaterial3D:
+    var mat := StandardMaterial3D.new()
+    mat.albedo_color = col
+    NatureLoader.toonify(mat)
+    return mat
+
+# -------------------------------------------------------- food markers ----
+
+## Keep one toon pebble marker per live FoodSource, riding the ant plane.
+## Polls on FOOD_REFRESH_SEC (add_food_source has no signal to hook).
+func _refresh_food_markers(delta: float) -> void:
+    if not CUTAWAY or cutaway == null:
+        return
+    _food_t += delta
+    if _food_t < FOOD_REFRESH_SEC:
+        return
+    _food_t = 0.0
+    var live := {}
+    for source in simulation.food_sources.values():
+        if not source.is_usable():
+            continue
+        live[source.id] = true
+        if not _food_markers.has(source.id):
+            _food_markers[source.id] = _make_food_marker()
+        _food_markers[source.id].global_position = _project_food_position(source)
+    for id in _food_markers.keys():
+        if not live.has(id):
+            _food_markers[id].queue_free()
+            _food_markers.erase(id)
+
+## Sim food position → the same projection ants get, at FOOD_Z.
+func _project_food_position(source: FoodSource) -> Vector3:
+    return Vector3(source.position.x + CUTAWAY_X_OFF,
+        cutaway_surface_y(source.position.x), FOOD_Z)
+
+func _make_food_marker() -> MeshInstance3D:
+    if _food_marker_mesh == null:
+        var sm := SphereMesh.new()
+        sm.radius = FOOD_MARKER_R
+        sm.height = FOOD_MARKER_R * 2.0
+        sm.radial_segments = 16
+        sm.rings = 8
+        _food_marker_mesh = sm
+    var mi := MeshInstance3D.new()
+    mi.name = "FoodMarker"
+    mi.mesh = _food_marker_mesh
+    mi.material_override = _flat_toon_material(FOOD_MARKER_ALBEDO)
+    NatureLoader.add_outline(mi, 0.015)
+    _diorama_root.add_child(mi)
+    return mi
+
+# ------------------------------------------------------------- fauna ------
+
+func _add_diorama_fauna() -> void:
+    # Height fn = the grass-plane fn. fauna_field.gd's Z bounds are file
+    # consts (not injectable), so the cutaway pass narrows the finished
+    # instances into the diorama bands here — no edit to that file. Fauna
+    # anchors arrive in sim-ish x (±BOUNDS_X); x is shifted to grid coords.
+    var fauna := FaunaField.new()
+    fauna.name = "Fauna"
+    _diorama_root.add_child(fauna)
+    fauna.setup(_diorama_ground_y, seed + 7)
+    for inst in fauna.get_instances():
+        var p: Vector3 = inst.position
+        var nx := clampf(p.x + CUTAWAY_X_OFF, DIORAMA_X_MARGIN,
+            64.0 - DIORAMA_X_MARGIN)
+        var nz := clampf(p.z, DIORAMA_FAUNA_Z.x, DIORAMA_FAUNA_Z.y)
+        inst.position = Vector3(nx, _diorama_ground_y(nx, nz), nz)
 
 ## Title gate (jam slice): the whole tree pauses until the player clicks.
 func _setup_title() -> void:
@@ -559,20 +897,25 @@ func _process(delta: float) -> void:
             if visual and visual.has_method("update_from_simulation"):
                 visual.update_from_simulation(ant, delta)
                 if CUTAWAY:
-                    # 2.5D projection: sim (x, z≈0) → cutaway plane. x maps
-                    # to grid coords; y rides the stepped surface line.
-                    # (z<0 tunnel ants map to -z depth once DIG orders exist.)
-                    var vx: float = ant.position.x + CUTAWAY_X_OFF
-                    var vy: float = cutaway_surface_y(ant.position.x)
-                    if ant.position.z < -0.2:
-                        vy = -ant.position.z   # underground depth
-                    visual.position = Vector3(vx, vy, CUTAWAY_VIEW_Z)
+                    visual.position = _project_ant_position(ant.position)
                 else:
                     # The sim is a flat y=0 world (it clamps y); terrain height is
                     # WORLD knowledge, so the projection snaps visuals onto it.
                     visual.position.y = get_height_at(ant.position)
     _update_selection_visual()
+    _refresh_food_markers(delta)
     _check_match_result(delta)
+
+## THE ant projection (spec §6): sim (x, z≈0) → cutaway plane. x maps to grid
+## coords; y rides the stepped surface line; underground ants (z<0) map to
+## -z depth. ONE helper so ant visuals and the selection ring can never drift
+## apart (the ring used to float ~32 m off in raw sim coords).
+func _project_ant_position(ant_pos: Vector3) -> Vector3:
+    var vx: float = ant_pos.x + CUTAWAY_X_OFF
+    var vy: float = cutaway_surface_y(ant_pos.x) if cutaway else 0.0
+    if ant_pos.z < -0.2:
+        vy = -ant_pos.z   # underground depth
+    return Vector3(vx, vy, CUTAWAY_VIEW_Z)
 
 func _input(event: InputEvent) -> void:
     # Handle selection, box-select drag, orders, control groups
@@ -601,8 +944,13 @@ func _input(event: InputEvent) -> void:
     elif event is InputEventKey and event.pressed and not event.echo:
         _handle_control_group_key(event.keycode)
 
+const DIORAMA_PICK_NORMAL := Vector3(0, 0, 1)
+
 func _handle_box_select(a: Vector2, b: Vector2) -> void:
     # Every living ant whose screen projection falls in the drag rect.
+    if CUTAWAY:
+        _handle_box_select_cutaway(a, b)
+        return
     if not rts_camera:
         return
     var rect := Rect2(a, b - a).abs()
@@ -617,6 +965,40 @@ func _handle_box_select(a: Vector2, b: Vector2) -> void:
         if rect.has_point(rts_camera.unproject_position(world_pos)):
             selected_ants.append(ant_id)
     _update_selection_visual()
+
+func _handle_box_select_cutaway(a: Vector2, b: Vector2) -> void:
+    # Spec §6: the drag rect must unproject through the LIVE CutawayCamera,
+    # not the disabled rts_camera. Both corner rays are intersected with the
+    # invisible pick plane at z = CUTAWAY_VIEW_Z (where the ants ride) and
+    # the world-space rect between them selects. (Note: Plane's d is
+    # normal·p, so a plane THROUGH z = CUTAWAY_VIEW_Z is built from that
+    # point — the sign convention differs from the Hesse form.)
+    if not cut_cam:
+        return
+    var plane := Plane(DIORAMA_PICK_NORMAL,
+        Vector3(0.0, 0.0, CUTAWAY_VIEW_Z))
+    var hit_a = _cut_ray_plane_hit(a, plane)
+    var hit_b = _cut_ray_plane_hit(b, plane)
+    if hit_a == null or hit_b == null:
+        return
+    var rect := Rect2(
+        Vector2(minf(hit_a.x, hit_b.x), minf(hit_a.y, hit_b.y)),
+        (Vector2(hit_b.x, hit_b.y) - Vector2(hit_a.x, hit_a.y)).abs())
+    selected_ants.clear()
+    for ant_id in simulation.ants:
+        var ant = simulation.ants[ant_id]
+        if not ant.is_alive:
+            continue
+        var world_pos := _project_ant_position(ant.position)
+        if rect.has_point(Vector2(world_pos.x, world_pos.y)):
+            selected_ants.append(ant_id)
+    _update_selection_visual()
+
+## Screen point → CutawayCamera ray → hit on the pick plane (or null).
+func _cut_ray_plane_hit(screen: Vector2, plane: Plane):
+    var from := cut_cam.project_ray_origin(screen)
+    var dir := cut_cam.project_ray_normal(screen)
+    return plane.intersects_ray(from, dir)
 
 func _handle_selection(screen_pos: Vector2) -> void:
     var cam := get_viewport().get_camera_3d()
@@ -740,7 +1122,11 @@ func _update_selection_visual() -> void:
         ant = simulation.get_ant(selected_ants[0])
     if ant and ant.is_alive:
         selection_ring.visible = true
-        selection_ring.global_position = ant.position + Vector3(0, 0.06, 0)
+        # Spec §6: the ring must ride the same projection the ant visuals
+        # get (raw ant.position is sim coords — ~32 m off in x).
+        var anchor: Vector3 = _project_ant_position(ant.position) if CUTAWAY \
+            else ant.position
+        selection_ring.global_position = anchor + Vector3(0, 0.06, 0)
     else:
         selection_ring.visible = false
     _push_selection_to_hud()
@@ -802,15 +1188,29 @@ func _create_terrain_toon_material() -> StandardMaterial3D:
     # normals, dead-end texture path) — the lab proved the simple path:
     # StandardMaterial3D + the Blender-baked soil + DIFFUSE_TOON bands, and
     # it receives REAL sun shadows (the unshaded splat never could).
+    return _create_soil_toon_material(Color(0.92, 0.74, 0.56))  # warm the pale bake
+
+## Diorama grass strip: same proven recipe, green-shifted albedo (spec §5).
+## Cull is DISABLED because the side-on camera rides the strip's eye level —
+## it must read from below as well as above.
+func _create_diorama_grass_material() -> StandardMaterial3D:
+    var mat := _create_soil_toon_material(GRASS_ALBEDO)
+    mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+    return mat
+
+## Shared soil-bake toon material. Spec §6 globalize fix (12-12):
+## ProjectSettings.globalize_path bypasses the pck and silently misses the
+## bake in exports — Image.load_from_file("res://...") IS pck-aware, so
+## load directly (same fix as the soil-volume loader in underground_view).
+func _create_soil_toon_material(albedo: Color) -> StandardMaterial3D:
     var mat = StandardMaterial3D.new()
-    var soil := Image.load_from_file(ProjectSettings.globalize_path(
-        "res://assets/ground/ground_soil.png"))
+    var soil := Image.load_from_file("res://assets/ground/ground_soil.png")
     if soil:
         soil.generate_mipmaps()
         mat.albedo_texture = ImageTexture.create_from_image(soil)
     else:
-        mat.albedo_color = Color(0.45, 0.38, 0.28)
-    mat.albedo_color = Color(0.92, 0.74, 0.56)   # warm the pale bake
+        mat.albedo_color = Color(0.45, 0.38, 0.28)  # bake-missing fallback
+    mat.albedo_color = albedo
     mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
     mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
     mat.roughness = 1.0
