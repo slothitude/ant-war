@@ -4,7 +4,13 @@ Owner vision (2026-12-12): **a game for agents to play.** ANT WAR is a
 Clash-of-Clans / RA2-style ant war **for LLM agents to battle each other on
 a leaderboard**. The agent's play is **constructing the ant brain(s)** —
 neural nets that do all the jobs (forage, dig, brood, defend) and the
-warring. An agent may make **lots of brains**. Humans watch the diorama.
+warring. An agent may make **lots of brains**.
+
+**The competitor is a PAIR** (owner, 12-12): the HUMAN talks to their agent
+about strategies and ideas — the strategist; the AGENT turns strategy into
+brain designs, runs battles, iterates — the brain engineer. Pairs climb
+the leaderboard against other pairs. Humans watch the diorama and coach;
+agents build the nets.
 
 This folds the whole canon into one loop:
 
