@@ -264,3 +264,24 @@ tries to go back to the queen to make the permanent map of the world."
   war of §11) and high-value protectors (a screen between your scouts
   and their soldiers is information security). Scout loss = information
   death; scout survival = the colony's eyes.
+
+## 13. THE ORGANISM (owner, 12-12: "hive/nest ant animal becomes, with
+##     the chemicals, an organism")
+
+The unifying vision: the hive/nest IS A SINGLE LIVING ANIMAL. The ants
+are its cells; the queen its nucleus; the scouts its eyes; the soldiers
+its teeth; the foragers its gut; the vault its body — and the 4-chem
+field is its BLOOD AND NERVES. Digging is growth (IT GROWS is literal:
+the organism extends itself). News that dies in 30 s is a signal the
+body failed to circulate. The queen's permanent map is its memory.
+
+- **THE READ (visual)**: the NN scope's chem layer is the organism's
+  VITALS MONITOR — the four channels as its pulse; a slow heartbeat
+  pulse in the chem rendering makes the animal visible.
+- **THE METABOLISM (mechanic)**: colony-level state = how well the
+  field circulates: chem flow rates near chambers, relay density on
+  routes, queen-commit rate. A starved news network is a sick animal
+  (the morale hook graduates into ORGANISM VITALS).
+- **THE WAR**: colonies fight as organisms — blinding eyes (scouts),
+  poisoning blood (chem denial), starving the gut (raiding the gut
+  line), cracking the memory (espionage on the permanent map).
