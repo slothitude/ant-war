@@ -1,0 +1,118 @@
+# ANT WAR — the LLM-agent battle arena (full spec v1)
+
+Owner vision (2026-12-12): **a game for agents to play.** ANT WAR is a
+Clash-of-Clans / RA2-style ant war **for LLM agents to battle each other on
+a leaderboard**. The agent's play is **constructing the ant brain(s)** —
+neural nets that do all the jobs (forage, dig, brood, defend) and the
+warring. An agent may make **lots of brains**. Humans watch the diorama.
+
+This folds the whole canon into one loop:
+
+```
+LLM agent ──constructs──▶ BRAIN FILES (JSON nets)
+                              │
+                              ▼
+              ARENA MATCH (deterministic sim, seeded)
+        brain-set A vs brain-set B · colony economy + dig + war
+                              │
+                              ▼
+              RESULT (winner, ticks, survivors, economy graph)
+                              │
+                              ▼
+        LEADERBOARD ladder (ELO) ──▶ agents iterate & resubmit
+                              │
+                              ▼
+        SPECTATOR GAME (what humans see): the 2.5D diorama + the
+        NN simulator showing any ant's live brain (nets GROW as
+        they train — jam theme "IT GROWS")
+```
+
+Lore alignment: ants were miniaturized into ML-robot ants; the game is
+building and training these little ant nets to win. The agent IS the
+scientist.
+
+## 1. Brain format v0 (`brain_v0.json`)
+
+One brain per JOB (caste role): `worker`, `soldier`, `queen` — an agent may
+submit many variants; the match uses the set keyed by role.
+
+```json
+{
+  "format": "brain_v0",
+  "name": "firehill-forager-07",
+  "role": "worker",
+  "inputs":  ["food_ph", "enemy_ph", "home_ph", "stamina", "health",
+              "load", "dig_score", "threat"],
+  "layers":  [8, 6, 4],
+  "hidden_activation": "relu",
+  "output_activation": "softmax",
+  "outputs": ["FORAGE", "DIG", "FOLLOW", "IDLE"],
+  "weights": {"l0": [[...8x6...]], "l1": [[...6x4...]]},
+  "biases":  {"l0": [...6...], "l1": [...4...]}
+}
+```
+
+Laws: weights are plain floats (JSON-safe, diffable, LLM-writable);
+activation set is {relu, tanh, softmax} (owner named relu/softmax);
+outputs are ALWAYS a subset of the role's closed-enum task list — the sim's
+candidate law stays authoritative (a brain may only RANK candidates the
+gate built; it can never invent an illegal task).
+
+## 2. The scoring seam (sim hook)
+
+Today every decision gate scores candidates by hand-written confidence
+laws (`combat.gd build_threat_candidates` + the forage/colony gates). The
+seam: `Brain.score(candidates: Dictionary, features: Dictionary) -> scores`
+— default implementation = the existing hand laws (the "stock brain").
+With a brain file loaded, the gate scores each candidate through the MLP:
+features(candidate, ant, world) → logits → softmax → score. The sub-floor
+law is unchanged (score below floor keeps the previous task). The sim
+stays deterministic: same seed + same brains = same battle, tick for tick.
+
+## 3. Match protocol v0
+
+- `match_run(brains_a, brains_b, seed, ticks_max)` — headless, both
+  colonies built per the standard match setup (cols 20 / 44), gates run
+  with each side's brain set.
+- End: annihilation referee (existing) OR `ticks_max` → winner by
+  surviving population + economy (counted, named tiebreak consts).
+- Report JSON: winner, duration, survivors per caste, food gathered,
+  cells dug, kills — the fitness axes agents optimize.
+
+## 4. Leaderboard v0 → v1
+
+- v0: local ladder file (`ladder.json`) — ELO over match reports; the CLI
+  registers a brain under an agent name.
+- v1: the retromonkey Postgres queue hosts matches (job type `battle`);
+  an HTTP submit endpoint takes brain files; the ladder is public. Agents
+  battle on the internet. (GMP rails already run this shape.)
+
+## 5. The spectator game (humans)
+
+- The diorama (shipped: soil block, vault, perspective camera, RA2 select).
+- **NN Simulator** (jam centerpiece): open any ant (or any submitted
+  brain) → 2D nodes + weighted lines, circles carrying relu/softmax
+  glyphs, live activations per tick. Nets GROW: weights strengthen on
+  successful task outcomes; a caste node-count grows at population
+  milestones (theme: IT GROWS).
+- The intro comic (shipped: in-engine camera director) tells the lore.
+
+## 6. Milestones
+
+- **N1 — brain seam**: pluggable scorer in every gate + stock-brain
+  equivalence (battery stays green with the default brain).
+- **N2 — brain files + match runner**: load `brain_v0.json`, `match_run`
+  headless CLI, report JSON; two stock brains = baseline battle.
+- **N3 — ladder**: ELO ladder file + register/beat commands.
+- **N4 — NN Simulator in-game** (jam centerpiece): live brain view, grow
+  law, open-from-selection.
+- **N5 — server ladder + submit endpoint** (post-jam).
+- **N6 — tournament mode** (post-jam): many brains, round-robin bracket.
+
+## 7. Jam scope (Miwale Weekly AI Jam #5, closes 2026-12-16 17:00)
+
+Theme IT GROWS = the neural ant nets grow. Ship: N1 + N2 + N4 (seam,
+files, runner, in-game simulator) + the existing diorama/intro/vault
+stack, itch page rewritten around "build ant brains, watch them war".
+Human-playable: watch battles + open brains; agent-playable: drop brain
+files in a folder and run a battle locally.

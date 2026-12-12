@@ -160,7 +160,23 @@ func _initialize() -> void:
         selection_ring.scale = Vector3.ONE * 2.0
         selection_ring.visible = false
     _setup_drag_band()
-    _setup_title()
+    _setup_intro()
+
+## Intro movie (owner directive 12-12: the comic IS the game — an in-engine
+## camera director over the live diorama) plays first; the title gate comes
+## up when it finishes or is skipped. The director drives cut_cam through
+## its shot list and restores the default framing on handoff. If the intro
+## script ever fails to load, fall straight through to the title.
+func _setup_intro() -> void:
+    var intro_script: Script = load("res://scripts/presentation/intro_panels.gd")
+    if intro_script == null:
+        _setup_title()
+        return
+    var intro = intro_script.new()
+    intro.setup(cut_cam, Vector3(cut_cam.focus_x, cut_cam.focus_y,
+            cut_cam.target_dist))
+    intro.finished.connect(_setup_title)
+    add_child(intro)
 
 func _load_ant_scene() -> void:
     ant_scene = preload("res://scenes/ant.tscn")
