@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://d3jcdn6b1dbvp"
+path="res://.godot/imported/corridor-wide.obj-b6313302320c84234a26630dd64e536d.mesh"
+
+[deps]
+
+files=["res://.godot/imported/corridor-wide.obj-b6313302320c84234a26630dd64e536d.mesh"]
+
+source_file="res://assets/kenney/modular-cave-kit/Models/OBJ format/corridor-wide.obj"
+dest_files=["res://.godot/imported/corridor-wide.obj-b6313302320c84234a26630dd64e536d.mesh", "res://.godot/imported/corridor-wide.obj-b6313302320c84234a26630dd64e536d.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false
