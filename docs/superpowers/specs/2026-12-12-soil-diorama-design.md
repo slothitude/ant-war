@@ -168,5 +168,9 @@ environment + third light, `INK_Z = 0.55` (→ 0.02), ortho camera rig.
 
 - Ants as tanks (Tanks 3D flavor): destructible battlefield, territorial
   capture; blaster-kit rig vocabulary.
+- **Combat model (owner, 12-12): the above-ground world is 3D but combat
+  plays like RA2** — drag-box multi-select, control groups, RMB orders on
+  the diorama surface (the RA2 selection kit from the top-down era is the
+  base; lane YARD's pick-plane fix re-powers it in cutaway).
 - Need-driven runtime digging (ants carve the rooms they need; Task.DIG
   exists, nothing calls carve during play yet).
