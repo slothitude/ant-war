@@ -174,3 +174,20 @@ environment + third light, `INK_Z = 0.55` (→ 0.02), ortho camera rig.
   base; lane YARD's pick-plane fix re-powers it in cutaway).
 - Need-driven runtime digging (ants carve the rooms they need; Task.DIG
   exists, nothing calls carve during play yet).
+
+## The world split (owner, 12-12, latest word)
+
+- **Above ground**: full 3D world (diorama), played RA2-style.
+- **The base / underground: 2.5D like Pandemonium** — the slice itself
+  bends into depth. Grid rows map to world through ONE recede mapping:
+  deeper rows go DOWN and INTO the screen (world_z recedes with grid y, a
+  gradual tilt), so a descending nest reads as a curved ribbon carrying
+  you into the earth — Pandemonium's "2D surface twisting through a 3D
+  world", vertical-slice edition. Sim stays 2D; the bend is presentation
+  mapping only.
+- Implementation path: the flat block ships first (lanes VAULT/EYE/YARD),
+  with `SoilVolumeBuilder.cell_to_world()` as the single world-mapping
+  helper (amended into the lane mid-flight). The Pandemonium tilt is then
+  a follow-up slice: change the mapping (y → down·cosθ, back·sinθ with θ
+  growing on depth), re-route ant underground projection + ink + camera
+  bounds through the same helper.
