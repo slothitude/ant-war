@@ -263,3 +263,37 @@ commits from subdirs without their own repo.
   Export rebuilt, smoke ZERO errors.
 - **Deferred (post-jam)**: territorial capture mode, destructible props,
   enemy AI tiers on the ranged lane.
+
+## 2026-12-12 (7) — TWO MODES: TRUE-3D WAR ABOVE, THE VAULT BELOW
+- **Owner canon final**: "there are two modes: ants above ground in a 3d
+  ra2 style war. below ground is 2.5d cave and the base builder."
+- **SURFACE-3D lane**: SURFACE_3D boot — the old top-down stage returns
+  (extracted to surface_stage.gd: terrain 262k verts, scatter, fauna,
+  RTS rig) AND the cutaway vault coexists BURIED (CUTAWAY_BURY 0,-40,0).
+  ONE lighting rig for both worlds (the env wars end: 1 WE + sun/fill;
+  the vault's env/sun strip at boot). Camera law: RTS boots current;
+  G toggles; selection auto-follows across modes. Pick/order world→sim
+  conversion for the RTS rays.
+- **THE JOIN (spec §8)**: sim z > -0.2 → surface ant (terrain height,
+  RTS); sim z <= -0.2 → buried vault ant (cutaway mapping). ALL
+  projections funnel through _project_ant_position (ring/markers/
+  tracers ride it). test_surface3d 53 asserts pin the split law.
+- **Integration polish**: G-entry re-frames the vault (focus block
+  center, dist 62 — the toggle used to land wherever the intro parked
+  the rig); sun 1.9 (one rig serving terrain + vault).
+- **TANK SIGHT LAW (separate commit)**: soldiers see to RANGED_RANGE —
+  the 6m rifle was DEAD CODE (gate woke at 1.2m; fire only in the last
+  0.6m of approach). DEFEND soldiers HOLD AND FIRE (never chase —
+  defense solidity; m3b defense tests encoded the old law and now pass
+  under the new one).
+- **Food Market pack** (Avramania, CC0) committed — food props for the
+  granary/markers at next dressing pass.
+- **Photos**: gun_1 closeup (blaster-e on soldiers, both colonies
+  armed), war_1 terrain war live, war_2 THE VAULT (both nests, inked
+  chambers, 20 defenders holding below). Firing/impact frames captured
+  mid-lane (re-shoot at final dressing).
+- **Battery**: 15 suites ×2 GREEN (surface3d 53 new asserts).
+  Export rebuilt, smoke ZERO errors.
+- **Deferred**: surface far-shading/mountain read (grey facets at
+  distance — toon band vs shadow investigation), enemy-nest sim-offset
+  mismatch (predates today), intro v2 on the surface camera.

@@ -20,6 +20,9 @@ var _impact_t := -1.0
 var _last_shot_t := -10.0
 var _shots: Array[String] = []
 var _incited := false
+var _snapped_war := false
+var _toggle_t := -1.0
+var _vault_t := -1.0
 
 
 func _initialize() -> void:
@@ -66,13 +69,16 @@ func _frame() -> void:
 			if not _incited:
 				_incite_war()
 				_incited = true
-			# follow a fighting soldier; snap when a shot is in the air
+			# follow a fighting soldier ON THE TERRAIN (RTS rig); snap
+			# when a shot is in the air
 			var fighter = _pick_soldier(true)
-			if fighter != null and (_hero == null or fighter != _hero):
+			if fighter != null:
 				_hero = fighter
-				_aim_camera(fighter.position, 7.0)
-			if _hero != null:
-				_aim_camera(_hero.position, 7.0)
+				_aim_rts(fighter.position)
+			if not _snapped_war and _t - _last_shot_t > 1.5:
+				_snap("war_1_surface")
+				_snapped_war = true
+				_toggle_t = _t + 2.0
 			var sim = _wc.simulation
 			if sim != null and sim.has_method("get_projectiles"):
 				var shots: Array = sim.get_projectiles()
@@ -80,10 +86,13 @@ func _frame() -> void:
 					_snap("gun_2_firing")
 					_last_shot_t = _t
 					_impact_t = _t + 0.35
-			if _impact_t > 0.0 and _t >= _impact_t:
-				_snap("gun_3_impact")
-				_impact_t = -1.0
-			if _shots.size() >= 3 or _t > 110.0:
+			# then flip to the buried vault and snap the underground mode
+			if _snapped_war and _toggle_t > 0.0 and _t >= _toggle_t:
+				_wc._toggle_view_camera()
+				_toggle_t = -1.0
+				_vault_t = _t + 3.0
+			if _vault_t > 0.0 and _t >= _vault_t:
+				_snap("war_2_vault")
 				_finish()
 
 
@@ -153,6 +162,13 @@ func _aim_camera(sim_pos: Vector3, dist: float) -> void:
 	_wc.cut_cam.focus_x = proj.x
 	_wc.cut_cam.focus_y = proj.y
 	_wc.cut_cam.target_dist = dist
+
+
+func _aim_rts(sim_pos: Vector3) -> void:
+	if _wc == null or _wc.rts_camera == null:
+		return
+	var world: Vector3 = _wc._project_ant_position(sim_pos)
+	_wc.rts_camera.focus_on(world, true)
 
 
 func _snap(name: String) -> void:
