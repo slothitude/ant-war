@@ -48,6 +48,25 @@ const GRIP_BREAK_SLACK: float = 0.3          # grip holds while target stays in 
 const THREAT_GATE_INTERVAL_TICKS: int = 5    # staggered gate: every 5th tick per ant
 const ALARM_MEMORY_TICKS: int = 40           # an alarmed ally holds the defense ~2 s
 
+# RANGED (TANK-SIM lane): soldiers get GUNS. A SOLDIER on ATTACK fires a
+# straight-line projectile at a threat inside RANGED_RANGE but beyond melee
+# attack_range (grip range); workers/queen never fire. Constants-not-magic.
+#
+# Damage balance vs the melee grind (the TTK reference):
+#   grind = get_attack_damage() x delta(0.05 s) x COMBAT_DAMAGE_RATE(2.0):
+#     FIRE soldier = 8.0 base x 2.0 caste x 0.05 x 2.0 = 1.6 dmg/tick
+#     (32 DPS while gripped) -> an 80 hp FIRE worker dies in 50 ticks (2.5 s).
+#   ranged = PROJECTILE_DAMAGE 4.0 every FIRE_COOLDOWN_TICKS 12
+#     = 0.33 dmg/tick (~6.7 DPS) -> 80 hp by rifle alone needs 20 shots
+#     = 240 ticks (12 s), ~4.8x slower than the grind. Deliberate: ranged is
+#     the APPROACH softener — closing the 6 m gap yields ~3-5 shots
+#     (12-20 dmg) before contact, then the grind finishes. Range buys the
+#     opening third of the TTK; close range stays melee's job.
+const RANGED_RANGE: float = 6.0
+const PROJECTILE_SPEED: float = 12.0
+const PROJECTILE_DAMAGE: float = 4.0
+const FIRE_COOLDOWN_TICKS: int = 12
+
 # Carrion — corpses become food (design 3.2 life cycle); amounts by caste
 const CARRION_WORKER: float = 6.0
 const CARRION_SOLDIER: float = 10.0
@@ -141,3 +160,22 @@ static func decide_threat(ant: AntState, threat: AntState) -> int:
 	else:
 		ant.last_threat_confidence = DECISION_FLOOR
 	return best if best >= 0 else ThreatDecision.IGNORE
+
+## The fire decision (TANK-SIM lane): only a SOLDIER on ATTACK fires, only at
+## a threat inside RANGED_RANGE but beyond melee attack_range (grip range is
+## the grind's), and only with a cool barrel (per-ant cooldown tick). Built
+## from OBSERVED state + named consts only — no RNG (determinism law). The
+## sim calls this from its ATTACK approach; the helper owns the law, the sim
+## only executes it.
+static func should_fire(ant: AntState, target_dist: float, tick_count: int) -> bool:
+	if ant.caste != AntState.Caste.SOLDIER:
+		return false  # workers/queen never fire (owner law: soldiers get GUNS)
+	if ant.task != AntState.Task.ATTACK:
+		return false
+	if target_dist > RANGED_RANGE:
+		return false  # beyond rifle range: keep closing
+	if target_dist <= ant.attack_range:
+		return false  # grip range: the melee grind owns it
+	if ant.ranged_cooldown_tick >= 0 and tick_count < ant.ranged_cooldown_tick:
+		return false  # barrel still hot
+	return true

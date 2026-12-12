@@ -17,6 +17,19 @@ const KERNEL_GROUND_Y := -0.55    # kernel: feet touch this local y
 const SWAY_ROLL := 0.09
 const SWAY_SIDE := 0.05
 
+# Soldier gun (owner directive 12-12: ANTS ARE TANKS — soldiers visibly carry
+# Kenney blaster-kit guns). Blaster-E is the kit's scoped rifle — its AABB is
+# ~0.19 x 0.28 x 1.64 units, barrel along +Z (stock at -Z, scope/magazine
+# around z 0.73), so it points the same way the rig faces with no re-basis.
+# The rig is built in kernel units where the ant body is ~4.9 units long
+# (abdomen z -2.6 to head front z 2.3): 1.64 * GUN_SCALE = 3.28 rig units
+# ≈ 67% of the body — inside the 60-80%-of-body law.
+const GUN_PATH := "res://assets/kenney/blaster-kit/Models/GLB format/blaster-e.glb"
+const GUN_SCALE := 2.0                        # gun rig-length ≈ 2/3 of body
+const GUN_MOUNT := Vector3(0.24, 0.16, 1.3)   # held alongside the head
+const GUN_PITCH_RAD := -0.1                   # slight aim-down tilt
+const GUN_OUTLINE_WIDTH := 0.03               # gun's own units (~1.64 long)
+
 # Per-species shell tint (CARPENTER keeps the kernel's near-black shell)
 const SPECIES_SHELL := {
 	0: Color(0.45, 0.14, 0.06),   # FIRE
@@ -26,10 +39,16 @@ const SPECIES_SHELL := {
 }
 
 @export var species_id: int = 1
+# Caste law: SOLDIER rigs attach the blaster; workers/queens never do.
+@export var caste_id: AntState.Caste = AntState.Caste.WORKER
 
 # Shared resources: 40 ants reuse the same meshes and materials.
 static var _mesh_cache: Dictionary = {}
 static var _mat_cache: Dictionary = {}
+# Soldier gun: the PackedScene is cached once per run; a failed load is
+# warned exactly once, then every soldier just fights bare-mandibled.
+static var _gun_scene: PackedScene = null
+static var _gun_load_tried := false
 
 var _rig: Node3D
 var _body: Node3D
@@ -54,6 +73,7 @@ func _build_rig() -> void:
 	_rig.add_child(_body)
 	_build_body(_body)
 	_build_legs(_rig)
+	_attach_gun()   # caste law: soldiers visibly carry a blaster
 
 func _build_body(parent: Node3D) -> void:
 	var shell := _shell_material()
@@ -129,6 +149,50 @@ func _build_leg(parent: Node3D, mat: Material, side: float, i: int,
 	_ball(knee, foot_local - knee_local, 0.03, mat)
 
 	_legs.append({"hip": hip, "knee": knee, "side": side, "phase": phase})
+
+# ------------------------------------------------------------- soldier gun --
+
+## Mount the blaster on a SOLDIER rig (caste law: workers/queens never carry).
+## The gun is an import-pipeline PackedScene instance — toon-banded and ink-
+## outlined with the rig's own XIII recipe so it reads as one sculpt.
+func _attach_gun() -> void:
+	if caste_id != AntState.Caste.SOLDIER:
+		return   # caste law: only soldiers carry
+	var packed := _gun_packed_scene()
+	if packed == null:
+		return   # failed load already warned once; no gun, no crash
+	var gun := packed.instantiate()
+	if gun == null or not (gun is Node3D):
+		return
+	gun.name = "Gun"
+	_body.add_child(gun)   # rides the body's gait sway, like a carried arm
+	gun.position = GUN_MOUNT
+	gun.rotation.x = GUN_PITCH_RAD
+	gun.scale = Vector3.ONE * GUN_SCALE
+	# XIII pass on the blaster's meshes (same recipe as NatureLoader's
+	# _xiii_pass, applied per instance — the cached scene is never mutated).
+	for node in gun.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = node
+		if mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var m: Material = mi.get_active_material(s)
+			if m != null:
+				NatureLoader.toonify(m)
+				mi.set_surface_override_material(s, m)
+		NatureLoader.add_outline(mi, GUN_OUTLINE_WIDTH)
+
+static func _gun_packed_scene() -> PackedScene:
+	if _gun_load_tried:
+		return _gun_scene
+	_gun_load_tried = true
+	# Import-pipeline load (pck-safe in exports and dev). Raw-path GLTF +
+	# globalize_path is the named past bug class — same law as NatureLoader.
+	_gun_scene = load(GUN_PATH)
+	if _gun_scene == null:
+		push_warning("AntVisual: blaster failed to load/import: " + GUN_PATH
+			+ " — soldiers fight bare-mandibled")
+	return _gun_scene
 
 func update_from_simulation(ant: Object, delta: float) -> void:
 	if ant == null:

@@ -36,6 +36,12 @@ var dead_ant_ids: Dictionary = {}    # id -> true; IDs are never reused (design 
 var morale_log: Array = []           # colony morale events (hook only; system out of scope)
 var _queen_endangered: Dictionary = {}  # colony_id -> bool (emit once per state crossing)
 
+# RANGED (TANK-SIM lane): soldier shots in flight (Projectile instances).
+# Advanced every tick; a hit lands through the SAME damage path as the melee
+# grind (take_damage -> _finalize_death), so death/carrion/kills flow identically.
+var projectiles: Array = []
+var next_projectile_id: int = 1
+
 # M3b enemy-AI drivers: ColonyAI instances ticked by the sim. Each drives its
 # colony through the public order/queen APIs only (M4 law — no hidden writes).
 var ai_drivers: Array = []
@@ -111,9 +117,13 @@ func _simulation_tick(delta: float) -> void:
 		
 		# Physics integration
 		_integrate_movement(ant, delta)
-		
+
 		# Clamp to world bounds
 		_clamp_to_bounds(ant)
+
+	# RANGED (TANK-SIM lane): advance projectiles; a hit applies the melee
+	# damage path, so a ranged kill is a kill (carrion, ant_died, dead-ID).
+	_tick_projectiles(delta)
 
 	# Colony economy: queen gate + brood lifecycle, one real tick each (M2)
 	for colony in colonies.values():
@@ -289,6 +299,9 @@ func _task_attack(ant: AntState, delta: float) -> void:
 		# Chase while keeping the int target (never clobber it with a point).
 		if dist > ant.attack_range + Combat.GRIP_BREAK_SLACK:
 			_break_grip(ant)
+		# RANGED (TANK-SIM lane): a soldier with a cool barrel softens the
+		# threat from outside grip range (Combat.should_fire owns the law).
+		_try_fire(ant, target_ant, dist)
 		_seek_point(ant, target_ant.position, delta, ant.attack_range * 0.8)
 
 func _task_defend(ant: AntState, delta: float) -> void:
@@ -476,6 +489,53 @@ func _break_grip(ant: AntState) -> void:
 	if partner != null and partner.grip_partner_id == ant.id:
 		partner.grip_partner_id = -1
 	emit_signal("ant_grip_broken", ant.id, partner_id)
+
+# --- RANGED COMBAT (TANK-SIM lane): soldiers get GUNS ------------------------
+
+## Fire hook: on the ATTACK approach (threat beyond grip range but inside
+## RANGED_RANGE), a soldier with a cool barrel spawns a straight-line shot at
+## the threat's CURRENT position — no homing, no RNG (determinism law).
+## Combat.should_fire owns the decision law; this only executes it: id-sequence
+## spawn, velocity toward the target scaled to PROJECTILE_SPEED, per-ant
+## cooldown set to now + FIRE_COOLDOWN_TICKS.
+func _try_fire(ant: AntState, target_ant: AntState, dist: float) -> void:
+	if not Combat.should_fire(ant, dist, tick_count):
+		return
+	var to_target: Vector3 = target_ant.position - ant.position
+	to_target.y = 0.0
+	if to_target.length() <= 0.0001:
+		return  # zero-length aim: nothing to shoot at
+	var shot := Projectile.new(
+		next_projectile_id, ant.id, target_ant.id, ant.colony_id,
+		ant.position, to_target.normalized() * Combat.PROJECTILE_SPEED,
+		Combat.PROJECTILE_DAMAGE, Projectile.PROJECTILE_TTL_TICKS)
+	next_projectile_id += 1
+	projectiles.append(shot)
+	ant.ranged_cooldown_tick = tick_count + Combat.FIRE_COOLDOWN_TICKS
+
+## One tick of ranged flight: advance every projectile, and on a hit apply the
+## EXACT damage path the melee grind uses (take_damage -> _finalize_death +
+## queen morale), so a ranged kill flows identically to a melee kill. Spent
+## shots and TTL expiries are freed from the array here.
+func _tick_projectiles(delta: float) -> void:
+	var survivors: Array = []
+	for shot in projectiles:
+		shot.tick(delta)
+		if not shot.alive:
+			continue  # TTL expired in flight — freed without a hit
+		var target: AntState = ants.get(shot.target_id, null)
+		if target != null and shot.has_hit(target):
+			if target.take_damage(shot.damage, shot.shooter_id):
+				_finalize_death(target)
+			_maybe_queen_morale(target)
+			continue  # impact — the shot is spent
+		survivors.append(shot)
+	projectiles = survivors
+
+## RANGED (TANK-SIM lane): the live projectiles, for the presentation lane.
+## Read-only projection — the sim owns the array.
+func get_projectiles() -> Array:
+	return projectiles
 
 ## THE ONE DEATH PATH (M3): combat damage and kill_ant both land here, once —
 ## ant_died signal, the ID recorded dead forever (never reused), the corpse

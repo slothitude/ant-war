@@ -82,6 +82,7 @@ var alarm_memory_until_tick: int = -1
 var last_threat_decision: int = -1   # Combat.ThreatDecision of the last won gate run (-1 = none yet)
 var last_threat_confidence: float = 0.0
 var last_threat_candidates: Dictionary = {}  # M3 law: the decision cites its candidates
+var ranged_cooldown_tick: int = -1   # next tick this ant may fire again (RANGED; -1 = ready/never fired)
 
 # Species-specific base stats
 static var SPECIES_STATS: Dictionary = {

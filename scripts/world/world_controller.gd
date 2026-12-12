@@ -53,6 +53,13 @@ const FOOD_REFRESH_SEC := 1.0
 const FOOD_MARKER_R := 0.26
 const FOOD_MARKER_ALBEDO := Color(0.85, 0.62, 0.25)
 
+# Projectile tracers (owner directive 12-12: ANTS ARE TANKS — soldier shots
+# must read on the ant plane). Pool pattern = the food markers above; the
+# capsule is Y-aligned, so _dir_basis points its Y along the shot direction.
+const TRACER_LENGTH := 0.5
+const TRACER_RADIUS := 0.05
+const TRACER_COLOR := Color(0.95, 0.78, 0.25)
+
 # Fauna re-band (fauna_field.gd's Z bounds are file consts, not injectable —
 # the cutaway pass narrows the instances here instead). Stored (min, max)
 # because it feeds clampf; the prop bands above stay (near_z, far_z).
@@ -91,6 +98,14 @@ var _diorama_noise := FastNoiseLite.new()
 var _food_markers: Dictionary = {}   # FoodSource id -> MeshInstance3D
 var _food_marker_mesh: SphereMesh
 var _food_t := FOOD_REFRESH_SEC      # fire the first marker sync immediately
+
+# Projectile tracers: sim projectile instance id -> pooled MeshInstance3D
+# (pool pattern = _food_markers), plus last sim positions for the direction
+# fallback when a projectile carries no velocity field.
+var _tracers: Dictionary = {}
+var _tracer_last: Dictionary = {}
+var _tracer_mesh: CapsuleMesh
+var _tracer_root: Node3D
 
 # Match flow (jam slice): title gate + victory/defeat referee overlay
 var game_over := false
@@ -503,6 +518,7 @@ func _build_diorama_surface() -> void:
     _diorama_root = Node3D.new()
     _diorama_root.name = "DioramaSurface"
     add_child(_diorama_root)
+    _tracer_root = _diorama_root   # tracers ride the same plane as the markers
     _build_grass_plane()
     _scatter_diorama_props()
     _build_colony_mounds()
@@ -737,6 +753,74 @@ func _make_food_marker() -> MeshInstance3D:
     _diorama_root.add_child(mi)
     return mi
 
+# ------------------------------------------------------- tracer pool -------
+
+## One pooled tracer per live sim projectile (TANK-SIM lane API:
+## get_projectiles() -> Array of objects with position/colony_id/alive).
+## Positions ride THE ant projection (_project_ant_position — projectiles
+## fly on the sim plane), orientation follows the shot direction. The sim
+## is polled defensively: before the other lane's get_projectiles() lands,
+## this is a silent no-op so the gates stay green.
+func _refresh_tracers(_delta: float) -> void:
+    if simulation == null or not simulation.has_method("get_projectiles"):
+        return
+    var live := {}
+    var projs: Array = simulation.get_projectiles()
+    for proj in projs:
+        if proj == null or not proj.alive:
+            continue
+        var id: int = proj.get_instance_id()
+        live[id] = true
+        var mi: MeshInstance3D = _tracers.get(id)
+        if mi == null:
+            mi = _make_tracer()
+            mi.name = "Tracer_%d" % id   # readable, unique among siblings
+            _tracers[id] = mi
+        mi.position = _project_ant_position(proj.position)
+        mi.basis = _dir_basis(_tracer_direction(id, proj))
+        _tracer_last[id] = proj.position
+    for id in _tracers.keys():
+        if not live.has(id):
+            _tracers[id].queue_free()
+            _tracers.erase(id)
+            _tracer_last.erase(id)
+
+## Shot direction: an explicit velocity field when the projectile carries
+## one, else the frame-to-frame sim-position delta, else +X (rig forward).
+func _tracer_direction(id: int, proj) -> Vector3:
+    var v = proj.get("velocity")
+    if v is Vector3 and v.length() > 0.0001:
+        return v.normalized()
+    if _tracer_last.has(id):
+        var d: Vector3 = proj.position - _tracer_last[id]
+        if d.length() > 0.0001:
+            return d.normalized()
+    return Vector3.RIGHT
+
+## Orthonormal basis whose Y carries `dir` (the capsule mesh is Y-aligned;
+## same construction as AntVisual._limb, Y playing the cylinder axis).
+func _dir_basis(dir: Vector3) -> Basis:
+    var ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.98 else Vector3.RIGHT
+    var xa := ref.cross(dir).normalized()
+    var za := dir.cross(xa).normalized()
+    return Basis(xa, dir, za)
+
+func _make_tracer() -> MeshInstance3D:
+    if _tracer_mesh == null:
+        var cm := CapsuleMesh.new()
+        cm.radius = TRACER_RADIUS
+        cm.height = TRACER_LENGTH
+        cm.radial_segments = 8
+        cm.rings = 4
+        _tracer_mesh = cm
+    var mi := MeshInstance3D.new()
+    mi.name = "Tracer"
+    mi.mesh = _tracer_mesh
+    mi.material_override = _flat_toon_material(TRACER_COLOR)
+    NatureLoader.add_outline(mi, 0.01)
+    (_tracer_root if _tracer_root else self).add_child(mi)
+    return mi
+
 # ------------------------------------------------------------- fauna ------
 
 func _add_diorama_fauna() -> void:
@@ -903,6 +987,7 @@ func _on_ant_spawned(ant: AntState) -> void:
     var visual = ant_scene.instantiate()
     visual.name = "Ant_%d" % ant.id
     visual.species_id = ant.species   # tint before _ready builds the rig
+    visual.caste_id = ant.caste       # THE gun hook: soldiers rig up armed
     visual.position = ant.position
     visual.rotation = ant.rotation.get_euler()
     ant_container.add_child(visual)
@@ -938,6 +1023,7 @@ func _process(delta: float) -> void:
                     visual.position.y = get_height_at(ant.position)
     _update_selection_visual()
     _refresh_food_markers(delta)
+    _refresh_tracers(delta)
     _check_match_result(delta)
 
 ## THE ant projection (spec §6): sim (x, z≈0) → cutaway plane. x maps to grid
