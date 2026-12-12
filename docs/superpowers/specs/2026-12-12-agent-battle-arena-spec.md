@@ -228,3 +228,29 @@ label pair, in two dialects (one per world):
 - Baseline (wild-type) encoders/decoders ship in the sim: the scout
   writes source addresses home-ward; soldiers write foe addresses at
   engagements; any ant can decode (with its species' weighting, §10).
+
+## 12. P4 — EPHEMERAL NEWS + THE QUEEN'S PERMANENT MAP (owner, 12-12)
+
+"all ants re-emit the 4 chems when they encounter them, and the chems
+only last 30 seconds. this is how news travels and can be lost. it
+tries to go back to the queen to make the permanent map of the world."
+
+- **30-SECOND LIFE**: chem deposits carry their birth time — a cell
+  channel EXPIRES 30 s after its last renewal (renewal = fresh deposit
+  resets the age). Routes exist only while traffic keeps them alive;
+  the field keeps its decay curve inside the window but nothing
+  outlives 30 s of silence.
+- **TOTAL RELAY**: every ant re-emits ALL FOUR chems it encounters
+  (not just above-sense-min) — the radio is total.
+- **THE QUEEN'S PERMANENT MAP**: when relayed news reaches the queen
+  (she senses the address within her radius), the colony COMMITS the
+  address to its permanent map: {kind (food/foe/dig/rally), address
+  (lat/long or x/y — §11 encoding), discovered tick}. The permanent
+  map survives scent death; foragers and soldiers navigate from it.
+- **THE LOOP**: scout paints → relay carries → queen archives → the
+  colony navigates to the archived address → traffic renews the scent
+  → the news is now infrastructure.
+- **AGENT WAR implications**: information logistics — keep routes
+  alive with traffic, choose what's worth renewing, starve a rival's
+  news (kill its relays before the address reaches their queen), and
+  the espionage game of §11 (crack their encoding, poison their map).
