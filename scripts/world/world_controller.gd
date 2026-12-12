@@ -1026,6 +1026,11 @@ func _toggle_view_camera() -> void:
         if rts_camera:
             rts_camera.make_current()
     elif cut_cam:
+        # frame the vault: the intro/cutaway shots park this rig anywhere,
+        # so every underground entry re-frames on the block center
+        cut_cam.focus_x = float(_dig_script.WIDTH) * 0.5 * float(_dig_script.CELL)
+        cut_cam.focus_y = -14.0
+        cut_cam.target_dist = 62.0
         cut_cam.make_current()
 
 ## Follow your ants (hybrid law): when the first selected ant's mode

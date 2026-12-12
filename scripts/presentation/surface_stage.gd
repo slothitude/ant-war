@@ -24,7 +24,7 @@ extends RefCounted
 
 # --- hybrid single-rig consts ----------------------------------------------
 const SUN_ROT := Vector3(-28.0, 18.0, 0.0)   # the cutaway toon-band sun (UndergroundView law)
-const SUN_ENERGY := 1.35
+const SUN_ENERGY := 1.9   # one rig serves terrain + vault (1.35 left the mountains grey; the cutaway toon bands survive 1.9)
 const FILL_ROT := Vector3(45.0, -30.0, 0.0)  # the old surface fill light
 const FILL_COLOR := Color(0.3, 0.4, 0.5)
 const FILL_ENERGY := 0.5
@@ -58,8 +58,8 @@ static func generate_terrain(wc) -> void:
 	# GSCL fix 12-11: terrain_size.x / terrain_resolution was int/int = 0 in
 	# GDScript — every vertex sampled noise at (0,0) and the "hills" were a
 	# flat plane. Force float division.
-	var cell_x := float(wc.terrain_size.x) / wc.terrain_resolution
-	var cell_z := float(wc.terrain_size.y) / wc.terrain_resolution
+	var cell_x: float = float(wc.terrain_size.x) / wc.terrain_resolution
+	var cell_z: float = float(wc.terrain_size.y) / wc.terrain_resolution
 	for z in range(wc.terrain_resolution):
 		for x in range(wc.terrain_resolution):
 			var wx = (x - wc.terrain_resolution / 2.0) * cell_x
@@ -182,7 +182,7 @@ static func scatter_nature(wc) -> void:
 		[[MK + "Pebble_Round_1.gltf", MK + "Pebble_Round_2.gltf",
 			MK + "Pebble_Round_3.gltf"], 44, 0.3, 0.9, 3.0],
 	]
-	var half := wc.terrain_size.x * 0.5 - 6.0
+	var half: float = wc.terrain_size.x * 0.5 - 6.0
 	for entry in plan:
 		var pal: Array = entry[0]
 		var count: int = entry[1]

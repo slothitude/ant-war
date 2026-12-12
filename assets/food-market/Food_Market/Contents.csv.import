@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://d1w8gb8f5wkde"
+
+[deps]
+
+files=["res://assets/food-market/Food_Market/Contents.group.translation", "res://assets/food-market/Food_Market/Contents.edition.translation", "res://assets/food-market/Food_Market/Contents.width.translation", "res://assets/food-market/Food_Market/Contents.depth.translation", "res://assets/food-market/Food_Market/Contents.height.translation", "res://assets/food-market/Food_Market/Contents.triangles.translation"]
+
+source_file="res://assets/food-market/Food_Market/Contents.csv"
+dest_files=["res://assets/food-market/Food_Market/Contents.group.translation", "res://assets/food-market/Food_Market/Contents.edition.translation", "res://assets/food-market/Food_Market/Contents.width.translation", "res://assets/food-market/Food_Market/Contents.depth.translation", "res://assets/food-market/Food_Market/Contents.height.translation", "res://assets/food-market/Food_Market/Contents.triangles.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

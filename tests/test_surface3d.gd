@@ -41,6 +41,14 @@ const BURY := Vector3(0.0, -40.0, 0.0)   # mirrors WorldController.CUTAWAY_BURY
 
 
 func _initialize() -> void:
+	# Headless SceneTree scripts enter _initialize BEFORE the root window is
+	# in a tree (repo law) — the camera-law tests need the live viewport and
+	# the boot assertions read global transforms, so the suite runs on the
+	# first idle frame when the root is live.
+	call_deferred("_run_suite")
+
+
+func _run_suite() -> void:
 	run_tests()
 
 
@@ -151,6 +159,17 @@ func make_light_boot() -> Dictionary:
 	wc.ant_container = ants
 	wc.camera_pivot = pivot
 	wc.rts_camera = rc
+	# The noise rig lives in WC._initialize (which the light boot skips) —
+	# replicate it so the heightfield builder has its sampler.
+	var terrain_noise := FastNoiseLite.new()
+	terrain_noise.seed = 1337
+	terrain_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	terrain_noise.frequency = 0.02
+	terrain_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	terrain_noise.fractal_octaves = 4
+	terrain_noise.fractal_lacunarity = 2.0
+	terrain_noise.fractal_gain = 0.5
+	wc.noise = terrain_noise
 	wc.terrain_resolution = 16   # light heightmap: 256 samples
 	wc.initial_ant_count = 0     # the gate builds its own ants
 
@@ -244,8 +263,11 @@ func test_single_rig_law() -> void:
 		assert_true(wc.environment.environment.background_mode
 			== Environment.BG_SKY, "test_env_sky_for_surface_war")
 	# The sun keeps the cutaway toon-band rotation (UndergroundView law).
-	assert_equal(wc.directional_light.rotation_degrees,
-		Vector3(-28.0, 18.0, 0.0), "test_sun_keeps_toon_band_rotation")
+	# Quaternion roundtrip adds float dust, so compare per-axis with slack.
+	var sun_rot: Vector3 = wc.directional_light.rotation_degrees
+	assert_true(absf(sun_rot.x + 28.0) < 0.01 and absf(sun_rot.y - 18.0) < 0.01
+		and absf(sun_rot.z) < 0.01, "test_sun_keeps_toon_band_rotation",
+		str(sun_rot))
 	assert_true(wc.directional_light.visible, "test_sun_visible_in_hybrid")
 	# The buried stage's private rig is stripped (nothing queued left inside).
 	assert_equal(_live_environments(wc.cutaway), 0,
@@ -395,13 +417,19 @@ func test_tracers_split_by_mode() -> void:
 	var tracers = wc.find_children("Tracer*", "MeshInstance3D", true, false)
 	assert_equal(tracers.size(), 2, "test_two_tracers")
 	if tracers.size() == 2:
+		# Each tracer must sit exactly on one of the two funnel projections
+		# (terrain for the surface shot, buried block for the deep shot).
+		var expected_a: Vector3 = wc._project_ant_position(surface_shot.position)
+		var expected_b: Vector3 = wc._project_ant_position(deep_shot.position)
+		assert_near(expected_a.y,
+			wc.get_height_at(Vector3(41.0, 0.0, 0.5)), 0.01,
+			"test_surface_tracer_expected_on_terrain")
+		assert_true(expected_b.y < WCScript.CUTAWAY_BURY.y,
+			"test_deep_tracer_expected_in_block")
 		var ok := true
 		for mi in tracers:
-			var expected: Vector3 = wc._project_ant_position(
-				surface_shot.position if mi.position.y > wc.get_height_at(
-					Vector3(41.0, 0.0, 0.5)) - 0.001 and mi.position.z > 0.0
-				else deep_shot.position)
-			if mi.position.distance_to(expected) > 0.001:
+			if mi.position.distance_to(expected_a) > 0.001 \
+					and mi.position.distance_to(expected_b) > 0.001:
 				ok = false
 		assert_true(ok, "test_tracers_ride_the_funnel")
 	rig["boot"].free()
