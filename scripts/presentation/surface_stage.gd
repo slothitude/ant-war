@@ -25,6 +25,7 @@ extends RefCounted
 # --- hybrid single-rig consts ----------------------------------------------
 const SUN_ROT := Vector3(-28.0, 18.0, 0.0)   # the cutaway toon-band sun (UndergroundView law)
 const SUN_ENERGY := 1.9   # one rig serves terrain + vault (1.35 left the mountains grey; the cutaway toon bands survive 1.9)
+const SUN_COLOR := Color(1.0, 0.95, 0.85)   # warm dusk sun (the DirectionalLight default was flat white)
 const FILL_ROT := Vector3(45.0, -30.0, 0.0)  # the old surface fill light
 const FILL_COLOR := Color(0.3, 0.4, 0.5)
 const FILL_ENERGY := 0.5
@@ -32,10 +33,32 @@ const AMBIENT_COLOR := Color(0.80, 0.76, 0.70)  # UndergroundView's ambient — 
 const AMBIENT_ENERGY := 0.85
 const SKY_TOP := Color(0.4, 0.5, 0.7)
 const SKY_HORIZON := Color(0.55, 0.6, 0.7)
-const SKY_GROUND_BOTTOM := Color(0.15, 0.12, 0.08)
-const SKY_GROUND_HORIZON := Color(0.3, 0.35, 0.4)
+# 12-12 far-shading fix: the slate ground hemisphere was the "grey mountains"
+# in the shots (measured rgb(84,96,111) ≈ ground_horizon × 1.2 — a cool slate
+# the warm ground albedo can never render blue-dominant under a warm sun).
+# The fallback procedural sky now reads as warm dusk haze at the horizon.
+const SKY_GROUND_BOTTOM := Color(0.16, 0.13, 0.09)
+const SKY_GROUND_HORIZON := Color(0.42, 0.33, 0.22)
 const SKY_SUN_ANGLE_MAX := 30.0
 const BG_ENERGY := 1.2
+
+# --- sky modes (ITEM 2, polish lane 12-12) ----------------------------------
+# Default mode = SUNSET: the banked PolyHaven sunset_meadow HDRI (owner pick,
+# diary 12-12 (8): "sunset_meadow_path HDRI = the dusk battlefield sky"). Its
+# panorama carries real warm content BELOW the horizon, so the field beyond
+# the 200 m map reads as dusk meadow, not the old slate-grey band.
+# Toggle law: key N (chosen over piggybacking G — G is world_controller's
+# camera toggle and that file belongs to another lane). The listener node is
+# installed by setup_single_rig; state lives on the node, no RNG anywhere.
+const SUNSET_SKY_PATH := "res://assets/polyhaven/sky_sunset_meadow_2k.hdr"
+const NIGHT_SKY_PATH := "res://assets/polyhaven/sky_rogland_night_2k.hdr"
+# Night: the sun goes LOW-AND-DIM in place (rotation stays the cutaway
+# toon-band law), cooler moonlight; ambient drops to a faint cool wash.
+const NIGHT_SUN_ENERGY := 0.5
+const NIGHT_SUN_COLOR := Color(0.62, 0.72, 1.0)
+const NIGHT_AMBIENT_COLOR := Color(0.38, 0.44, 0.60)
+const NIGHT_AMBIENT_ENERGY := 0.35
+const NIGHT_BG_ENERGY := 1.0
 
 
 # ------------------------------------------------------------- terrain ----
@@ -131,17 +154,24 @@ static func generate_terrain(wc) -> void:
 		" verts=", vertices.size(), " tris=", indices.size() / 3,
 		" vis=", wc.terrain_mesh.is_visible_in_tree())
 
-	# Apply toon terrain material
-	wc.terrain_mesh.material_override = wc._create_terrain_toon_material()
-	# GROUND LAW (owner art pick 12-12): grass_medium_01 triplanar over the
-	# heightfield — world-space tiling needs no mesh UVs; normal map for
-	# slope depth (fixes the far-field grey read).
+	# GROUND LAW (polish lane 12-12 fix): the banked polyhaven
+	# grass_diff_2k.png turned out to be a GRASS-CARD ATLAS (blades on black,
+	# billboard texture) — tiling it read as a black/white crazy quilt at any
+	# scale. The real ground set is the blender-scenes grass_ground bake
+	# (seamless mossy turf): albedo + GL normal, world-space triplanar over
+	# the heightfield needs no mesh UVs; the normal map keeps slope depth.
+	# (The old warm-tint toon soil assign that used to precede this was DEAD
+	# — gmat overwrote it on the next line; retired after the diagnosis.)
 	var gmat := StandardMaterial3D.new()
-	var gdiff := Image.load_from_file("res://assets/polyhaven/grass_diff_2k.png")
+	var gdiff := Image.load_from_file(
+		"res://assets/blender-scenes/grass_ground/textures/grass_ground_diff_1k.jpg")
 	if gdiff != null:
 		gdiff.generate_mipmaps()
 		gmat.albedo_texture = ImageTexture.create_from_image(gdiff)
-	var gnor := Image.load_from_file("res://assets/polyhaven/grass_nor_2k.png")
+	else:
+		gmat.albedo_color = Color(0.43, 0.38, 0.24)  # turf-missing fallback (the bake's own average)
+	var gnor := Image.load_from_file(
+		"res://assets/blender-scenes/grass_ground/textures/grass_ground_nor_gl_1k.exr")
 	if gnor != null:
 		gnor.generate_mipmaps()
 		gmat.normal_enabled = true
@@ -149,7 +179,15 @@ static func generate_terrain(wc) -> void:
 	gmat.roughness = 1.0
 	gmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-	gmat.uv1_scale = Vector3(48, 48, 48)
+	# 12-12 far-shading fix: uv 48 tiled the 2k grass every 1/48 m ≈ 2.1 cm —
+	# ~9,600 repeats across the 200 m map. The 2048-px mip chain (11 levels)
+	# is exhausted by ~50 m of camera distance, so the GPU clamps far ground
+	# to the 1×1 average texel: flat wash, no shading (the diary's deferred
+	# "texture shimmer / grain aliasing" was the same over-tiling). uv 2 =
+	# one grass tile per 0.5 m — a natural grass-carpet read up close, and
+	# the far edge (100 m) still samples mip 10 of 11 (texel ≈ 0.24 mm),
+	# so REAL texels survive to the horizon under the anisotropic filter.
+	gmat.uv1_scale = Vector3(2.0, 2.0, 2.0)
 	gmat.uv1_triplanar = true
 	gmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	wc.terrain_mesh.material_override = gmat
@@ -301,6 +339,7 @@ static func setup_single_rig(wc) -> void:
 	var sun: DirectionalLight3D = wc.directional_light
 	sun.rotation_degrees = SUN_ROT
 	sun.light_energy = SUN_ENERGY
+	sun.light_color = SUN_COLOR
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 300.0
 	sun.shadow_normal_bias = 0.1
@@ -322,18 +361,115 @@ static func setup_single_rig(wc) -> void:
 		wc.add_child(wc.environment)
 	var env = Environment.new()
 	env.background_mode = Environment.BG_SKY
-	var sky = Sky.new()
-	var sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = SKY_TOP
-	sky_mat.sky_horizon_color = SKY_HORIZON
-	sky_mat.ground_bottom_color = SKY_GROUND_BOTTOM
-	sky_mat.ground_horizon_color = SKY_GROUND_HORIZON
-	sky_mat.sun_angle_max = SKY_SUN_ANGLE_MAX
-	sky.sky_material = sky_mat
-	env.sky = sky
+	env.sky = _sunset_sky()   # default mode = the banked dusk HDRI
 	env.background_energy_multiplier = BG_ENERGY
 	env.fog_enabled = false
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = AMBIENT_COLOR
 	env.ambient_light_energy = AMBIENT_ENERGY
 	wc.environment.environment = env
+
+	# NIGHT MODE TOGGLE (key N): the stage installs its own input node —
+	# world_controller's _input owns G (camera) and belongs to another lane.
+	if wc.find_child("SkyModeToggle", false, false) == null:
+		var listener := SkyModeToggle.new()
+		listener.name = "SkyModeToggle"
+		listener.wc = wc
+		wc.add_child(listener)
+
+
+# --------------------------------------------------------------- sky modes --
+
+static var _sunset_sky_res: Sky = null
+static var _sunset_sky_tried := false
+static var _night_sky_res: Sky = null
+static var _night_sky_tried := false
+
+## The default SUNSET mode: the banked sunset_meadow panorama (owner pick).
+## Falls back to the procedural dusk sky if the HDRI is missing from a build.
+static func _sunset_sky() -> Sky:
+	if not _sunset_sky_tried:
+		_sunset_sky_tried = true
+		_sunset_sky_res = _panorama_sky(SUNSET_SKY_PATH)
+	return _sunset_sky_res
+
+## The NIGHT mode: the banked rogland_clear_night panorama (banked 12-12 (8),
+## owner: "rogland_clear_night HDRI banked for a night mode").
+static func _night_sky() -> Sky:
+	if not _night_sky_tried:
+		_night_sky_tried = true
+		_night_sky_res = _panorama_sky(NIGHT_SKY_PATH)
+	return _night_sky_res
+
+## Panorama from a banked HDRI, or the procedural dusk sky when the HDR is
+## missing from a build (warned once — BG_SKY is never left empty).
+## The five PolyHaven files ship as keep-mode raws (owner export law,
+## diary 12-12 (8): importer="keep"), so import-pipeline load() can never
+## resolve them — read the raw bytes instead. Image.load_from_file IS
+## pck-aware for keep-shipped files (the same law as the grass material in
+## generate_terrain and the soil-volume loader).
+static func _panorama_sky(hdr_path: String) -> Sky:
+	var img := Image.load_from_file(hdr_path)
+	if img == null:
+		push_warning("SurfaceStage: sky HDRI failed to load: " + hdr_path
+			+ " — falling back to the procedural dusk sky")
+		return _procedural_sky()
+	var sky := Sky.new()
+	var mat := PanoramaSkyMaterial.new()
+	mat.panorama = ImageTexture.create_from_image(img)
+	sky.sky_material = mat
+	return sky
+
+## The retired default, kept as the load fallback (ground hemisphere now
+## warm-tinted — see the SKY_GROUND_* consts above).
+static func _procedural_sky() -> Sky:
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = SKY_TOP
+	sky_mat.sky_horizon_color = SKY_HORIZON
+	sky_mat.ground_bottom_color = SKY_GROUND_BOTTOM
+	sky_mat.ground_horizon_color = SKY_GROUND_HORIZON
+	sky_mat.sun_angle_max = SKY_SUN_ANGLE_MAX
+	sky.sky_material = sky_mat
+	return sky
+
+## THE NIGHT LAW: flip the one rig's sky + sun + ambient between the sunset
+## default and the night HDRI. The sun keeps its cutaway toon-band ROTATION
+## in both modes — only energy/color move. TRADE (documented per spec): the
+## buried cutaway room reads the SAME sun and ambient (one-rig law, no
+## private vault lights), so night dims and cools the vault with the
+## surface — the two worlds dusk together, which is the honest reading.
+static func set_night_mode(wc, night: bool) -> void:
+	if wc.environment == null or wc.environment.environment == null \
+			or wc.directional_light == null:
+		return
+	var env: Environment = wc.environment.environment
+	var sun: DirectionalLight3D = wc.directional_light
+	if night:
+		env.sky = _night_sky()
+		sun.light_energy = NIGHT_SUN_ENERGY
+		sun.light_color = NIGHT_SUN_COLOR
+		env.ambient_light_color = NIGHT_AMBIENT_COLOR
+		env.ambient_light_energy = NIGHT_AMBIENT_ENERGY
+		env.background_energy_multiplier = NIGHT_BG_ENERGY
+	else:
+		env.sky = _sunset_sky()
+		sun.light_energy = SUN_ENERGY
+		sun.light_color = SUN_COLOR
+		env.ambient_light_color = AMBIENT_COLOR
+		env.ambient_light_energy = AMBIENT_ENERGY
+		env.background_energy_multiplier = BG_ENERGY
+
+
+class SkyModeToggle:
+	extends Node
+	## Key N: sunset <-> night (surface sky modes, polish lane 12-12).
+	## Lives under the WorldController; the mode bit lives here, no RNG.
+	var wc: Node
+	var night := false   # default mode is sunset
+
+	func _unhandled_input(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and not event.echo \
+				and event.keycode == KEY_N:
+			night = not night
+			SurfaceStage.set_night_mode(wc, night)
