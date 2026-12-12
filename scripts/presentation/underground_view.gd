@@ -244,7 +244,9 @@ func _refresh_cell_groups(x: int, y: int) -> void:
 ## folder is gitignored and stays untracked; res:// resolves at runtime).
 func _tile_texture(dir: String, idx: int) -> Texture2D:
 	var path := "%s/%s/sprite_%02d.png" % [TILE_BASE, dir, idx]
-	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	# FileAccess (via load_from_file) is pck-aware — globalize_path is not,
+	# and in an export the tiles live in the pck, not beside the exe.
+	var img := Image.load_from_file(path)
 	if img == null:
 		push_warning("UndergroundView: missing tile " + path)
 		return null
