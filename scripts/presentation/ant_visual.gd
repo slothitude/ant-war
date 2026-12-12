@@ -30,6 +30,15 @@ const GUN_MOUNT := Vector3(0.24, 0.16, 1.3)   # held alongside the head
 const GUN_PITCH_RAD := -0.1                   # slight aim-down tilt
 const GUN_OUTLINE_WIDTH := 0.03               # gun's own units (~1.64 long)
 
+# RECOIL (owner directive 12-12: "it should shock the ants body when it
+# fires"): on last_shot_tick change the body jolts backward and pitches
+# up with a hard quadratic decay + a small deterministic shiver, then
+# snaps back into the gait sway.
+const RECOIL_TIME := 0.28        # seconds of shock
+const RECOIL_KICK := 0.55        # backward body jerk (rig units, -Z)
+const RECOIL_PITCH := 0.22       # nose-up pitch (rad)
+const RECOIL_SHIVER := 0.05      # lateral shiver amplitude (rig units)
+
 # Per-species shell tint (CARPENTER keeps the kernel's near-black shell)
 const SPECIES_SHELL := {
 	0: Color(0.45, 0.14, 0.06),   # FIRE
@@ -55,6 +64,8 @@ var _body: Node3D
 var _legs: Array = []   # [{hip: Node3D, knee: Node3D, side: float, phase: float}]
 var _gait_t := 0.0
 var _yaw := 0.0
+var _recoil_t := 0.0            # seconds left of shock (0 = settled)
+var _seen_shot_tick := -1       # the last_shot_tick this rig already reacted to
 
 func _ready() -> void:
 	_build_rig()
@@ -222,6 +233,22 @@ func update_from_simulation(ant: Object, delta: float) -> void:
 	_body.position.y = 0.02 * absf(sin(_gait_t * 4.5)) * drive
 	_body.position.x = sway * SWAY_SIDE * drive
 	_body.rotation.z = sway * SWAY_ROLL * drive
+
+	# RECOIL SHOCK: a fresh shot jolts the body backward (-Z), pitches the
+	# nose up, and shivers it laterally — hard quadratic decay, then the
+	# gait sway reclaims the pose. phase from the ant id keeps squads from
+	# shivering in lockstep (determinism law: no RNG).
+	if "last_shot_tick" in ant and ant.last_shot_tick >= 0 \
+			and ant.last_shot_tick != _seen_shot_tick:
+		_seen_shot_tick = ant.last_shot_tick
+		_recoil_t = RECOIL_TIME
+	if _recoil_t > 0.0:
+		_recoil_t = maxf(_recoil_t - delta, 0.0)
+		var k := _recoil_t / RECOIL_TIME
+		var shiver := sin(float(ant.id) * 1.7 + _recoil_t * 90.0)
+		_body.position.z = -RECOIL_KICK * k * k
+		_body.rotation.x = -RECOIL_PITCH * k
+		_body.position.x += RECOIL_SHIVER * k * shiver
 
 static func _sphere_mesh(radius: float) -> SphereMesh:
 	var key := snappedf(radius, 0.0001)
