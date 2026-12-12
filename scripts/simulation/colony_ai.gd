@@ -106,6 +106,14 @@ const HOME_ALARM_RADIUS: float = 8.0  # an alarm this close to home is home's
 const WAR_PRESS_CONFIDENCE: float = 2.0
 const WAR_RECALL_CONFIDENCE: float = 3.0
 const DEFEND_ALARM_CONFIDENCE: float = 2.5
+## After the home alarm bell goes quiet, the colony keeps the peace this long
+## (60 s at 20 Hz) before the WAR bucket plans a NEW conquest raid. A defense
+## must not become a conquest: the squad that just repelled a raider holds its
+## post at home instead of marching on a passive neighbor as the sequel (the
+## defense law: soldiers END the fight within recall distance of home). Active
+## raids are untouched — press and recall run on their own laws; only a fresh
+## launch from peace waits out the quiet period.
+const WAR_QUIET_AFTER_ALARM_TICKS: int = 1200
 
 var sim = null              # AntSimulation, set at construction
 var colony = null           # the Colony this will drives
@@ -125,6 +133,9 @@ var last_bucket_candidates: Dictionary = {}  # bucket -> Dictionary
 var raid_active: bool = false
 var raid_target_colony_id: int = -1
 var raid_squad_ids: Array[int] = []
+## The last tick the home alarm bell rang (WAR_QUIET_AFTER_ALARM_TICKS law).
+## Sentinel opens the gate at tick 0 when no alarm has ever rung.
+var _last_home_alarm_tick: int = -WAR_QUIET_AFTER_ALARM_TICKS
 
 var _last_think_tick: Dictionary = {}  # bucket -> last tick the bucket ran
 var _lay_base_captured: bool = false
@@ -313,6 +324,9 @@ func _run_war() -> void:
 	var soldiers: Array = _living_caste(AntState.Caste.SOLDIER)
 	var threshold: int = raid_threshold()
 	var target = null
+	var alarm_point = _home_alarm_point()  # the bell, read once for both branches
+	if alarm_point != null:
+		_last_home_alarm_tick = sim.tick_count  # quiet-period clock (defense law)
 	if raid_active:
 		target = sim.colonies.get(raid_target_colony_id, null)
 		if target == null or raid_squad_ids.is_empty() or ColonyAI.is_colony_annihilated(sim, target):
@@ -324,11 +338,23 @@ func _run_war() -> void:
 	var candidates: Dictionary = {WarDecision.PEACE: DECISION_FLOOR}
 	var queen_alive: bool = colony.queen != null and colony.queen.alive
 	if raid_active:
-		if _home_alarm_point() != null:
+		if alarm_point != null:
 			candidates[WarDecision.RECALL_RAID] = WAR_RECALL_CONFIDENCE  # home bleeds
 		else:
 			candidates[WarDecision.RAID] = WAR_PRESS_CONFIDENCE  # keep pressing
-	elif queen_alive and soldiers.size() >= threshold:
+	# HOME BLEEDS -> NO NEW RAID (owner-law fix, m3b): launching an attack
+	# wave while the alarm bell rings strips the defenders mid-recall — the
+	# raid march converted them to ATTACK and they conquered a defenseless
+	# enemy nest (named past bug). The war bucket waits for quiet at home —
+	# and keeps waiting WAR_QUIET_AFTER_ALARM_TICKS after the bell dies: the
+	# trace showed the sequel raid landing 40 ticks after the repelled raider
+	# fell (t=240 of test_ai_defends_home_alarm), marching the recalled
+	# defenders 33 m to the passive nest and conquering it. A defense must
+	# not become a conquest: after defending home, the squad holds its post
+	# until the peace has held a full minute.
+	elif queen_alive and alarm_point == null \
+			and sim.tick_count - _last_home_alarm_tick >= WAR_QUIET_AFTER_ALARM_TICKS \
+			and soldiers.size() >= threshold:
 		target = _weakest_enemy_target()
 		if target != null:
 			# Confidence scales with the surplus above the raid threshold.

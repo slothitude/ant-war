@@ -348,3 +348,31 @@ commits from subdirs without their own repo.
 - **Deferred**: scout bucket in ColonyAI (stock AI doesn't command
   scouts yet — the sweep gives them autonomy), chem gradients feeding
   steering, night mode with the banked HDRI.
+
+## 2026-12-12 (10) — THE WALL: every law green, both exports clean
+- **DIAG-FORAGE root cause**: the alarm hold was "2 s by documentation,
+  forever by implementation" — an alarm permanently consumed a worker's
+  order (freeze → no forage → the colony starved while a source sat
+  10 m away). Fixed: alarm suspension is edge-triggered with expiry —
+  stand-down RESUMES the suspended order (task + target + forage phase).
+- **test_chem_loop 11/11**: the life-loop proof — GO 8.5 m · COLLECT
+  1.6 carried · STORE 43.2 in the granary · ATTACK both checks · all
+  four chems lit (FOOD trail / ENEMY fight / HOME nest / SCOUT sweep)
+  · brain inputs read the field · deterministic replay.
+- **TRACE-DEFENSE root cause**: the sequel raid — 40 ticks after the
+  bell quieted, the WAR bucket launched a conquest of the passive
+  neighbor and the recalled defense squad became the raid column.
+  Fixed: WAR_QUIET_AFTER_ALARM_TICKS = 1200 (home bleeds → peace for
+  60 s; pure-peace raids untouched, open at tick 0). m3b 90/90 ×2.
+- **POLISH landed**: the GREY MOUNTAINS SOLVED — they were the
+  procedural sky's ground hemisphere showing beyond the map, never
+  terrain; sunset panorama properly wired; grass uv 48→2 (mip collapse
+  was the diary's old "shimmer"); ground switched to the owner's
+  grass_ground bake; night mode on N (rogland HDRI, dim cool sun);
+  gen-1 cannon turret variant live (Blender 5.0 path configured — the
+  .blend now imports).
+- **Export law hardened once more**: keep-mode for polyhaven +
+  blender-scenes raws; the PIZ-compressed EXR normal re-saved
+  uncompressed via headless Blender (runtime decode declined it).
+  BOTH exports rebuilt: Windows + Web, smoke ZERO errors.
+- **Battery**: 21 suites ×2 GREEN. Pushed to GitHub.

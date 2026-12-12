@@ -84,6 +84,15 @@ var last_threat_decision: int = -1   # Combat.ThreatDecision of the last won gat
 var last_threat_confidence: float = 0.0
 var last_threat_candidates: Dictionary = {}  # M3 law: the decision cites its candidates
 var ranged_cooldown_tick: int = -1
+## Alarm suspension (M3): the order an ALARM broadcast put on hold. The alarm
+## memory (ALARM_MEMORY_TICKS) IS the documented hold; when it expires the ant
+## stands down and resumes exactly this (task + target + forage sub-phase).
+## -1 held task = nothing suspended: an ant already on ATTACK/DEFEND when the
+## alarm hit kept its own order, so the expiry must never touch it.
+var alarm_held_task: int = -1
+var alarm_held_target: Variant = null  # Vector3 position or entity ID (int), as held
+var alarm_held_forage_phase: int = -1  # ForagePhase mid-loop (only when the held task is FORAGE)
+var alarm_hold_until_tick: int = -1    # when this defense hold ends (independent of the alarm bell)
 ## Presentation hook: the tick this ant last FIRED (set by the sim in
 ## _try_fire). AntVisual reads it to play the recoil shock.
 var last_shot_tick: int = -1   # next tick this ant may fire again (RANGED; -1 = ready/never fired)
@@ -251,4 +260,8 @@ func duplicate() -> AntState:
 	new_ant.last_threat_decision = last_threat_decision
 	new_ant.last_threat_confidence = last_threat_confidence
 	new_ant.last_threat_candidates = last_threat_candidates.duplicate()
+	new_ant.alarm_held_task = alarm_held_task
+	new_ant.alarm_held_target = alarm_held_target
+	new_ant.alarm_held_forage_phase = alarm_held_forage_phase
+	new_ant.alarm_hold_until_tick = alarm_hold_until_tick
 	return new_ant
