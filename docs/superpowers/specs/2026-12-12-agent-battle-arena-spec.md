@@ -202,3 +202,29 @@ at every point of earth is an ADDRESS.
   versions are the AGENTS': brain files are per role × per species,
   so each species' nets learn their own chemotaxis. The stock laws
   are just the wild-type.
+
+## 11. P3 — THE ADDRESS PROTOCOL (owner, 12-12: "the upperworld needs
+##     the lat and long, and lower can be x,y... name/description:
+##     friend or foe")
+
+The 4 channels are an ADDRESS ENCODING — two coordinate channels + a
+label pair, in two dialects (one per world):
+
+| channel | role |
+|---|---|
+| FOOD %  | coordinate 1 — LONGITUDE (surface, map x) / grid X (below) |
+| SCOUT % | coordinate 2 — LATITUDE (surface, map z) / grid Y (below) |
+| ENEMY % | FRIEND-OR-FOE flag on the address |
+| HOME %  | NAME/DESCRIPTION — what lives at the address (food · dig · rally · danger) |
+
+- Alphabet: quantized percent steps (consts ~2-5%, the field's alphabet
+  size — 4-5 usable bits per channel after decay/diffusion noise).
+- The SAME 4-vector decodes differently per world: a surface message
+  addresses lat/long on the terrain; a vault message addresses x/y in
+  the buried grid — the ants' map language has two dialects.
+- Agents OWN their encoders/decoders (brain files): colonies may invent
+  private dialects, and other colonies' agents may try to crack them —
+  chemical espionage is legal warfare.
+- Baseline (wild-type) encoders/decoders ship in the sim: the scout
+  writes source addresses home-ward; soldiers write foe addresses at
+  engagements; any ant can decode (with its species' weighting, §10).
