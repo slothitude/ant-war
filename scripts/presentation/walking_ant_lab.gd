@@ -95,8 +95,7 @@ func _ready() -> void:
 	_build_terrain()
 	# Blender-baked soil texture (tools/bake_ground_texture.py), mapped 1:1
 	# across the whole terrain via the mesh UVs.
-	var soil := Image.load_from_file(
-		ProjectSettings.globalize_path("res://assets/ground/ground_soil.png"))
+	var soil := Image.load_from_file("res://assets/ground/ground_soil.png")
 	if soil != null:
 		soil.generate_mipmaps()
 		ground_mat.albedo_texture = ImageTexture.create_from_image(soil)

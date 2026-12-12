@@ -1,10 +1,11 @@
 class_name NatureLoader
 extends Object
-## Runtime GLTF asset loader — no .import pipeline needed.
-##
-## This Godot build produces no import artifacts in headless mode, and
-## unimported res:// .gltf has no ResourceLoader hook — so assets come in
-## through GLTFDocument (the runtime API). Each file parses once, the
+## Nature-asset loader — loads the packs through the standard import
+## pipeline: load() is pck-safe in exports and in dev (as long as the
+## project was imported first — the gate flow's `--headless --import`
+## step). The original GLTFDocument + globalize_path loader bypassed the
+## pck and silently missed every prop in exports — named past bug class.
+## Each file instantiates once, the
 ## generated scene is cached as a template, and spawns deep-duplicate it.
 ##
 ## Spawns are size-normalized: every category passes a target height and the
@@ -52,13 +53,13 @@ static func _aabb_of(node: Node3D, xform: Transform3D) -> AABB:
 static func template(path: String) -> Node3D:
 	if _templates.has(path):
 		return _templates[path]
-	var state := GLTFState.new()
-	var doc := GLTFDocument.new()
-	var err := doc.append_from_file(ProjectSettings.globalize_path(path), state)
-	if err != OK:
-		push_error("NatureLoader: cannot load " + path + " (err " + str(err) + ")")
+	# Import-pipeline load (pck-safe in exports; raw-file GLTFDocument parsing
+	# needed globalize_path, which bypasses the pck — named past bug class).
+	var packed: PackedScene = load(path)
+	if packed == null:
+		push_error("NatureLoader: cannot load " + path)
 		return null
-	var scene := doc.generate_scene(state)
+	var scene := packed.instantiate()
 	if scene == null or not (scene is Node3D):
 		push_error("NatureLoader: not a 3D scene: " + path)
 		return null

@@ -129,7 +129,11 @@ static func _build_templates() -> Dictionary:
 		return _templates
 	var doc = ClassDB.instantiate("FBXDocument")
 	var state = ClassDB.instantiate("FBXState")
-	var err: int = doc.append_from_file(FBX_PATH, state, 0)
+	# FileAccess bytes + append_from_buffer: pck-aware in exports. The raw
+	# FBX ships via importer=keep (assets/animals/*.fbx.import) — file-path
+	# loaders bypass the pck in exports (named past bug class).
+	var bytes := FileAccess.get_file_as_bytes(FBX_PATH)
+	var err: int = doc.append_from_buffer(bytes, FBX_PATH, state, 0)
 	if err != OK:
 		push_error("FaunaField: FBX append_from_file failed err=" + str(err))
 		return _templates
