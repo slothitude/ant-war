@@ -179,10 +179,16 @@ func _simulation_tick(delta: float) -> void:
 		# Age
 		ant.age += delta
 
-		# Alarm memory expiry: an alarmed defender only holds so long (M3).
+		# Alarm memory expiry: the alarm bell only rings so long (M3) — a
+		# quiet bell clears the flag. The DEFENSE HOLD is its own clock: when
+		# it ends the ant stands down and resumes the order the alarm
+		# suspended (the raid answer must not eat the economy).
 		if ant.alarm_memory_until_tick >= 0 and tick_count > ant.alarm_memory_until_tick:
 			ant.alarmed = false
 			ant.alarm_memory_until_tick = -1
+		if ant.alarm_hold_until_tick >= 0 and tick_count > ant.alarm_hold_until_tick:
+			ant.alarm_hold_until_tick = -1
+			_stand_down_from_alarm(ant)
 
 		# M3 threat gate — perception poll -> closed-enum decision, staggered
 		# (every 5th tick per ant); alarmed allies re-run it sooner.
@@ -219,6 +225,7 @@ func _simulation_tick(delta: float) -> void:
 	# reaches the world only through the public order/queen APIs (M4 law).
 	for ai in ai_drivers:
 		ai.think()
+
 
 ## SCOUT SWEEP (chem radar P1, owner canon: "good chem lines"): an idle
 ## scout self-orders its next outward leg. Golden-angle bearing per id,
@@ -421,8 +428,10 @@ func _task_defend(ant: AntState, delta: float) -> void:
 		else:
 			# Hold the line: defending settles velocity to zero.
 			ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
-			# Patrol only when calm — an alarmed defender holds, never wanders.
-			if not ant.alarmed and randf() < 0.01:
+			# Patrol only when calm — an alarmed defender holds, never wanders,
+			# and neither does an ant serving an alarm post (its hold keeps it
+			# on duty: a parked threat must not out-walk the answer it drew).
+			if not ant.alarmed and ant.alarm_held_task < 0 and randf() < 0.01:
 				var patrol_point = post + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
 				ant.target = patrol_point
 				ant.task = AntState.Task.MOVE
@@ -610,11 +619,18 @@ func _run_threat_gate(ant: AntState) -> void:
 				if pheromones != null:
 					pheromones.deposit(ant.position,
 						PheromoneFieldScript.Channel.ENEMY, DEPOSIT_ENEMY)
+				# SCOUT LAW (owner canon: scouts are the KEYSTONE eyes —
+				# "scout survival = the colony's eyes"): a scout REPORTS
+				# and RUNS — it never solo-engages (0.5-damage teeth dying
+				# at the enemy nest annihilated whole colonies in m3b —
+				# named past bug); its weapon is the alarm.
+				if ant.caste == AntState.Caste.SCOUT:
+					ant.set_task(AntState.Task.MOVE, ant.nest_position)
 				# TANK LAW: a DEFEND soldier holds the post — it fires at
 				# sight but never converts to the ATTACK chase (defense
 				# solidity; the rifle makes holding-and-shooting real).
 				# Everyone else takes the chase.
-				if ant.task == AntState.Task.DEFEND:
+				elif ant.task == AntState.Task.DEFEND:
 					_try_fire(ant, threat,
 							ant.position.distance_to(threat.position))
 				else:
@@ -624,8 +640,15 @@ func _run_threat_gate(ant: AntState) -> void:
 			ant.set_task(AntState.Task.MOVE, ant.nest_position)
 		Combat.ThreatDecision.ALARM:
 			_broadcast_alarm(ant, ant.position)
+			# THE ALARMING ANT HOLDS ITS POST while the danger it called out
+			# stays in sight: every ALARM decision re-extends its defense
+			# hold. When the danger leaves sight the calls stop, the hold's
+			# own clock runs out, and the ant stands down to its held order.
 			if ant.task != AntState.Task.DEFEND:
+				_suspend_for_alarm(ant)
 				ant.set_task(AntState.Task.DEFEND, ant.position)
+			elif ant.alarm_held_task >= 0:
+				ant.alarm_hold_until_tick = tick_count + Combat.ALARM_MEMORY_TICKS
 		_:
 			pass  # IGNORE / sub-floor: keep the previous task
 
@@ -638,20 +661,55 @@ func _run_threat_gate(ant: AntState) -> void:
 func _score_threat(ant: AntState, threat: AntState) -> int:
 	return Combat.decide_threat(ant, threat)
 
-## Combat lays ALARM (design 3.4, range 12 m): allies re-run their threat gate
-## soon (staggered) and any ally without a combat task turns to defend the
-## alarm point — the "defend/engage" answer to a raid.
+## Combat lays ALARM (design 3.4, range 12 m): the bell re-rings on every
+## broadcast while a threat stands (`alarmed` + the staggered gate re-run stay
+## live — ColonyAI reads the bell), and any ally without a combat task turns
+## to defend the alarm point — the "defend/engage" answer to a raid.
+## The DEFENSE HOLD is armed once per wave: an ally already ringing keeps
+## serving (or resuming) its own order instead of being re-ordered — and its
+## order re-ordered — by every repeat broadcast of the standing threat.
 func _broadcast_alarm(source: AntState, threat_position: Vector3) -> void:
 	for ally in get_nearby_ants(source.position, Combat.ALARM_RADIUS):
 		if ally.id == source.id or ally.colony_id != source.colony_id:
 			continue
+		var was_ringing: bool = ally.alarmed
 		ally.alarmed = true
 		ally.alarm_position = threat_position
 		ally.alarm_memory_until_tick = tick_count + Combat.ALARM_MEMORY_TICKS
+		if was_ringing:
+			continue  # the bell re-rang; the answer it already gave stands
 		if ally.alarm_gate_due_tick < 0 or ally.alarm_gate_due_tick > tick_count + 1:
 			ally.alarm_gate_due_tick = tick_count + 1 + (ally.id % 2)
 		if ally.task != AntState.Task.ATTACK and ally.task != AntState.Task.DEFEND:
+			_suspend_for_alarm(ally)
 			ally.set_task(AntState.Task.DEFEND, threat_position)
+
+## Put the ant's current order on hold while it serves an alarm (M3 law: the
+## defense hold is ALARM_MEMORY_TICKS, not forever). First hold wins — an ant
+## already holding (or with nothing orderable) records nothing new.
+func _suspend_for_alarm(ant: AntState) -> void:
+	if ant.alarm_held_task >= 0:
+		return
+	ant.alarm_held_task = int(ant.task)
+	ant.alarm_held_target = ant.target
+	ant.alarm_held_forage_phase = ant.forage_phase \
+			if ant.task == AntState.Task.FORAGE else -1
+	ant.alarm_hold_until_tick = tick_count + Combat.ALARM_MEMORY_TICKS
+
+## The alarm hold is over: resume exactly what the alarm suspended — a forager
+## returns to its loop (mid-trip phase included, cargo untouched), a mover
+## keeps its waypoint, an idle ant stands by. Ants that held their OWN combat
+## order (ATTACK/DEFEND, e.g. a player's defend post) were never suspended and
+## pass straight through.
+func _stand_down_from_alarm(ant: AntState) -> void:
+	if ant.alarm_held_task < 0:
+		return
+	ant.set_task(ant.alarm_held_task, ant.alarm_held_target)
+	if ant.alarm_held_forage_phase >= 0:
+		ant.forage_phase = ant.alarm_held_forage_phase
+	ant.alarm_held_task = -1
+	ant.alarm_held_target = null
+	ant.alarm_held_forage_phase = -1
 
 ## Grip (design 3.2): a soldier locks its target — a flag PAIR, both entries
 ## set, both ants slowed (see _speed_factor / _integrate_movement).
