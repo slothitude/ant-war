@@ -414,7 +414,7 @@ func _combat_poll(ant: AntState) -> AntState:
 func _run_threat_gate(ant: AntState) -> void:
 	ant.alarm_gate_due_tick = -1  # consume any pending alarm re-run
 	var threat: AntState = _combat_poll(ant)
-	var decision: int = Combat.decide_threat(ant, threat)
+	var decision: int = _score_threat(ant, threat)
 	match decision:
 		Combat.ThreatDecision.ENGAGE:
 			if threat != null:
@@ -428,6 +428,15 @@ func _run_threat_gate(ant: AntState) -> void:
 				ant.set_task(AntState.Task.DEFEND, ant.position)
 		_:
 			pass  # IGNORE / sub-floor: keep the previous task
+
+## The scoring seam (N1, agent-battle spec §2): the default is the stock
+## hand law (Combat.decide_threat). A brain-carrying subclass (MatchRunner's
+## BrainSim) overrides THIS to score the closed-enum candidates through its
+## nets — the effect mapping above stays the single authority. Same law as
+## the gates: candidates come from build_threat_candidates, sub-floor keeps
+## the previous task, the decision cites its candidates + confidence.
+func _score_threat(ant: AntState, threat: AntState) -> int:
+	return Combat.decide_threat(ant, threat)
 
 ## Combat lays ALARM (design 3.4, range 12 m): allies re-run their threat gate
 ## soon (staggered) and any ally without a combat task turns to defend the
