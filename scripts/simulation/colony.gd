@@ -13,6 +13,12 @@ class_name Colony
 const EGG_COST_WORKER: float = 12.0          # design sec 2: brood cost (worker)
 const SOLDIER_COST_MULTIPLIER: float = 3.0   # design sec 2 + M4: soldier x3
 
+# SCOUT lay gate (chem radar P1): the queen lays scouts on a slow cadence when
+# food allows, and never more than SCOUT_CAP per colony (counting brood +
+# living adults). Scouts pay the worker-class egg cost.
+const SCOUT_CAP: int = 4
+const SCOUT_LAY_INTERVAL_TICKS: int = 200   # 10 s at 20 Hz — scouts stay rare
+
 const EGG_INCUBATION_S: float = 20.0         # design sec 2: 20 s incubation
 const LARVA_DURATION_S: float = 25.0         # design sec 2: 25 s larva
 const PUPA_DURATION_S: float = 15.0          # design sec 2: 15 s pupae
@@ -41,6 +47,11 @@ var dead_brood_ids: Dictionary = {}  # id -> true; IDs are never reused
 var default_caste: int = AntState.Caste.WORKER
 var pending_caste: int = -1          # player choice for the NEXT egg; -1 = default
 
+# Scout lay bookkeeping (chem radar P1). The first lay is due at
+# SCOUT_LAY_INTERVAL_TICKS, not at tick 0 — a colony earns its radar slowly.
+var scout_lay_last_tick: int = 0
+var total_scouts_laid: int = 0
+
 # Counters (audit + gates)
 var total_eggs_laid: int = 0
 var total_matured: int = 0
@@ -56,7 +67,7 @@ func _init(p_colony_id: int, p_nest_position: Vector3, p_granary_capacity: float
 func egg_cost(caste: int) -> float:
 	if caste == AntState.Caste.SOLDIER:
 		return EGG_COST_WORKER * SOLDIER_COST_MULTIPLIER  # 36
-	return EGG_COST_WORKER
+	return EGG_COST_WORKER  # worker-class castes (worker, scout) pay 12
 
 ## Player/caste choice for the next egg (design 3.5: caste chosen at laying).
 func request_caste(caste: int) -> void:
@@ -77,7 +88,8 @@ func brood_count() -> int:
 func lay_egg(caste: int = -1):
 	if caste < 0:
 		caste = default_caste
-	if caste != AntState.Caste.WORKER and caste != AntState.Caste.SOLDIER:
+	if caste != AntState.Caste.WORKER and caste != AntState.Caste.SOLDIER \
+			and caste != AntState.Caste.SCOUT:
 		# M2 scope: queen/male castes are nuptial events only (design 3.5).
 		return null
 	if brood_count() >= brood_capacity:
@@ -94,6 +106,56 @@ func lay_egg(caste: int = -1):
 	brood_records.append(b)
 	total_eggs_laid += 1
 	return b
+
+## Living SCOUT adults + SCOUT brood — the SCOUT_CAP counts both (a scout is
+## "bought" the moment its egg exists).
+func scout_count() -> int:
+	var count := 0
+	for b in brood:
+		if b.alive and b.caste == AntState.Caste.SCOUT:
+			count += 1
+	if sim != null:
+		for ant in sim.ants.values():
+			if ant.is_alive and ant.colony_id == colony_id \
+					and ant.caste == AntState.Caste.SCOUT:
+				count += 1
+	return count
+
+## Lay one SCOUT egg — the chem radar's eyes. Mirrors lay_egg exactly: pays
+## FIRST (M2 law — no credit, no free eggs), capacity-gated, SCOUT_CAP-gated.
+## Returns the new Brood or null (couldn't pay / no capacity / cap reached).
+func lay_scout():
+	if brood_count() >= brood_capacity:
+		return null
+	if scout_count() >= SCOUT_CAP:
+		return null
+	var cost: float = egg_cost(AntState.Caste.SCOUT)
+	if not granary.has_at_least(cost):
+		return null  # cannot pay in full — no credit, no free eggs (M2 law)
+	var paid: float = granary.withdraw(cost, "egg_laying")
+	if paid < cost - 0.0001:
+		return null  # law guard: never lay on a partial debit
+	var b := Brood.new(next_brood_id, colony_id, AntState.Caste.SCOUT,
+		AntState.Species.FIRE, paid, 0)
+	next_brood_id += 1
+	brood.append(b)
+	brood_records.append(b)
+	total_eggs_laid += 1
+	total_scouts_laid += 1
+	return b
+
+## The scout lay gate (chem radar P1), ticked by the sim next to the queen's
+## own gate: one SCOUT egg every SCOUT_LAY_INTERVAL_TICKS when food allows,
+## capped at SCOUT_CAP per colony. The interval is consumed only on a
+## committed lay — a refused lay retries, it never silently skips.
+func tick_scout_lay(delta: float, tick_count: int) -> void:
+	if queen == null or not queen.alive:
+		return
+	if tick_count - scout_lay_last_tick < SCOUT_LAY_INTERVAL_TICKS:
+		return
+	var brood_item = lay_scout()
+	if brood_item != null:
+		scout_lay_last_tick = tick_count
 
 ## Advance the whole brood by one real tick. Matured larvae ask the sim to
 ## spawn the paid adult (caste fixed at laying). Returns adults spawned.

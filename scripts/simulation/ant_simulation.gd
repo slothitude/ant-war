@@ -63,6 +63,57 @@ func _count_order(api: String) -> void:
 func add_ai_driver(ai) -> void:
 	ai_drivers.append(ai)
 
+# --- THE CHEM RADAR (P1): pheromone field, deposits, relay -------------------
+# The ants leave chemicals; the four strengths ARE the data each ant reads as
+# vision (spec sec 9). Deposits follow behavior on the ant's own cadences;
+# the RELAY LAW rides the threat gate's staggered poll. The field itself is
+# PheromoneField (untyped var per the class-cache ordering law, like dig_grid).
+
+const HOME_RADIUS := 6.0    # "near the nest" — the HOME scent's reach
+const DEPOSIT_FOOD := 1.2   # per tick, a RETURN-phase forager laying the trail
+const DEPOSIT_ENEMY := 2.0  # per threat-gate run at an ENGAGE
+const DEPOSIT_HOME := 0.4   # per tick, any ant inside HOME_RADIUS
+const DEPOSIT_SCOUT := 3.0  # per tick, a moving scout painting its line
+
+const PheromoneFieldScript = preload("res://scripts/simulation/pheromone_field.gd")
+var pheromones = null  # PheromoneField — always present (created in _init)
+
+func _init() -> void:
+	pheromones = PheromoneFieldScript.new(world_bounds)
+
+## The field is sized to the world bounds; a suite that re-bounds the sim
+## after ticks started gets a fresh, correctly-sized field (one compare/tick).
+func _ensure_pheromone_field() -> void:
+	if pheromones == null or pheromones.world_rect != world_bounds:
+		pheromones = PheromoneFieldScript.new(world_bounds)
+
+## Behavior -> channel, per tick (the ENEMY lay rides the threat gate's ENGAGE
+## instead — see _run_threat_gate).
+func _deposit_pheromones(ant: AntState) -> void:
+	if pheromones == null:
+		return
+	var pos: Vector3 = ant.position
+	if ant.task == AntState.Task.FORAGE \
+			and ant.forage_phase == AntState.ForagePhase.RETURN \
+			and ant.carry_food > 0.0:
+		pheromones.deposit(pos, PheromoneFieldScript.Channel.FOOD, DEPOSIT_FOOD)
+	if ant.position.distance_to(ant.nest_position) <= HOME_RADIUS:
+		pheromones.deposit(pos, PheromoneFieldScript.Channel.HOME, DEPOSIT_HOME)
+	if ant.caste == AntState.Caste.SCOUT and ant.velocity.length() > 0.1:
+		pheromones.deposit(pos, PheromoneFieldScript.Channel.SCOUT, DEPOSIT_SCOUT)
+
+## RELAY LAW (staggered with the threat gate): sample the four chems under the
+## ant; any channel above PHER_SENSE_MIN is rebroadcast at PHER_RELAY_FACTOR —
+## scent hops ant-to-ant as the carrier moves (the radio).
+func _relay_pheromones(ant: AntState) -> void:
+	if pheromones == null:
+		return
+	var sensed: Dictionary = pheromones.read(ant.position)
+	for channel in sensed:
+		var strength: float = float(sensed[channel])
+		if strength > PheromoneFieldScript.PHER_SENSE_MIN:
+			pheromones.relay(ant.position, channel, strength)
+
 # --- DIG ORDERS (slice SLICE-B): the missing RTS verb ------------------------
 # Task.DIG is real now: an ordered ant walks to its cell's cutaway position on
 # the sim plane and carves at the face on a fixed cadence. The world controller
@@ -101,6 +152,12 @@ func _physics_process(delta: float) -> void:
 		simulation_time += tick_time
 
 func _simulation_tick(delta: float) -> void:
+	# THE CHEM RADAR (P1): keep the field true to the world bounds, then
+	# advance decay + diffusion once per tick, before the ants read or lay.
+	_ensure_pheromone_field()
+	if pheromones != null:
+		pheromones.tick(delta)
+
 	# Clear spatial grid
 	spatial_grid.clear()
 	
@@ -144,6 +201,9 @@ func _simulation_tick(delta: float) -> void:
 		# Clamp to world bounds
 		_clamp_to_bounds(ant)
 
+		# CHEM RADAR (P1): behavior lays the scent (FOOD trail / HOME / SCOUT).
+		_deposit_pheromones(ant)
+
 	# RANGED (TANK-SIM lane): advance projectiles; a hit applies the melee
 	# damage path, so a ranged kill is a kill (carrion, ant_died, dead-ID).
 	_tick_projectiles(delta)
@@ -153,11 +213,24 @@ func _simulation_tick(delta: float) -> void:
 		if colony.queen != null:
 			colony.queen.tick(delta, colony)
 		colony.tick_brood(delta, self)
+		colony.tick_scout_lay(delta, tick_count)  # chem radar: the scout lay gate
 
 	# M3b enemy-AI will: each driver thinks on its own staggered cadence and
 	# reaches the world only through the public order/queen APIs (M4 law).
 	for ai in ai_drivers:
 		ai.think()
+
+## SCOUT SWEEP (chem radar P1, owner canon: "good chem lines"): an idle
+## scout self-orders its next outward leg. Golden-angle bearing per id,
+## tick-shifted — the sweep rotates as ticks pass. Pure math, deterministic.
+const SWEEP_LEG := 8.0            # metres per radial leg
+const SWEEP_GOLDEN := 2.399963    # golden-angle rad (even turn spread)
+const SWEEP_DRIFT := 0.013        # rad per tick of sweep rotation
+
+func _scout_sweep(ant: AntState) -> void:
+	var bearing := fposmod(ant.id * SWEEP_GOLDEN + tick_count * SWEEP_DRIFT, TAU)
+	var target := ant.nest_position 			+ Vector3(sin(bearing), 0.0, cos(bearing)) * SWEEP_LEG
+	ant.set_task(AntState.Task.MOVE, target)
 
 func _execute_task(ant: AntState, delta: float) -> void:
 	# DIG bookkeeping clears the moment an ant leaves the task (a fight, a
@@ -180,8 +253,13 @@ func _execute_task(ant: AntState, delta: float) -> void:
 		AntState.Task.DIG:
 			_task_dig(ant, delta)
 		_:
-			# IDLE - no action
-			if ant.velocity.length() > 0.01:
+			# IDLE - no action (but a SCOUT's nature is the sweep: it
+			# self-orders its next radial leg, painting chem lines outward
+			# from the nest — golden-angle bearing, tick-shifted so the
+			# sweep turns; deterministic, no RNG)
+			if ant.caste == AntState.Caste.SCOUT:
+				_scout_sweep(ant)
+			elif ant.velocity.length() > 0.01:
 				ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
 
 func _task_move(ant: AntState, delta: float) -> void:
@@ -500,8 +578,13 @@ func _combat_poll(ant: AntState) -> AntState:
 	# RIFLE range — without this the 6 m weapon is dead code (the gate only
 	# woke at ENGAGE_RANGE 1.2 m, so fire only ever happened in the last
 	# 0.6 m of a melee approach). Everyone else keeps mandible sight.
-	var sight: float = Combat.RANGED_RANGE \
-			if ant.caste == AntState.Caste.SOLDIER else Combat.ENGAGE_RANGE
+	# CHEM RADAR (P1): a SCOUT is the radar caste — RANGED_RANGE x
+	# SCOUT_SIGHT_MULT = 18 m of good vision. Fire control is untouched.
+	var sight: float = Combat.ENGAGE_RANGE
+	if ant.caste == AntState.Caste.SOLDIER:
+		sight = Combat.RANGED_RANGE
+	elif ant.caste == AntState.Caste.SCOUT:
+		sight = Combat.RANGED_RANGE * Combat.SCOUT_SIGHT_MULT
 	for other in get_nearby_ants(ant.position, sight):
 		if other.id == ant.id or other.colony_id == ant.colony_id:
 			continue
@@ -516,11 +599,17 @@ func _combat_poll(ant: AntState) -> AntState:
 ## previous task. The decision is cited on the ant (candidates + confidence).
 func _run_threat_gate(ant: AntState) -> void:
 	ant.alarm_gate_due_tick = -1  # consume any pending alarm re-run
+	_relay_pheromones(ant)        # RELAY LAW: every gate poll rebroadcasts what it senses
 	var threat: AntState = _combat_poll(ant)
 	var decision: int = _score_threat(ant, threat)
 	match decision:
 		Combat.ThreatDecision.ENGAGE:
 			if threat != null:
+				# CHEM RADAR (P1): an ant at a threat lays the ENEMY scent —
+				# the whole colony reads the radar.
+				if pheromones != null:
+					pheromones.deposit(ant.position,
+						PheromoneFieldScript.Channel.ENEMY, DEPOSIT_ENEMY)
 				# TANK LAW: a DEFEND soldier holds the post — it fires at
 				# sight but never converts to the ATTACK chase (defense
 				# solidity; the rifle makes holding-and-shooting real).

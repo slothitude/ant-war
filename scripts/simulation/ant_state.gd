@@ -16,7 +16,8 @@ enum Caste {
 	WORKER = 0,
 	SOLDIER = 1,
 	QUEEN = 2,
-	MALE = 3
+	MALE = 3,
+	SCOUT = 4   # the chem radar's eyes — appended LAST (enum order is load-bearing)
 }
 
 enum Task {
@@ -124,7 +125,10 @@ static var CASTE_MULTIPLIERS: Dictionary = {
 	Caste.WORKER: {"health": 1.0, "speed": 1.0, "damage": 1.0, "carry": 1.0},
 	Caste.SOLDIER: {"health": 2.0, "speed": 0.8, "damage": 2.0, "carry": 0.5},
 	Caste.QUEEN: {"health": 10.0, "speed": 0.3, "damage": 0.5, "carry": 0.0},
-	Caste.MALE: {"health": 0.5, "speed": 1.5, "damage": 0.2, "carry": 0.0}
+	Caste.MALE: {"health": 0.5, "speed": 1.5, "damage": 0.2, "carry": 0.0},
+	# SCOUT (chem radar P1): a fast, light body — its "good vision" lives in
+	# Combat.SCOUT_SIGHT_MULT (radar sight), not in these stats.
+	Caste.SCOUT: {"health": 1.0, "speed": 1.2, "damage": 0.5, "carry": 0.5}
 }
 
 func _init(p_id: int = 0, p_species: Species = Species.FIRE, p_caste: Caste = Caste.WORKER, p_position: Vector3 = Vector3.ZERO, p_colony_id: int = 0) -> void:

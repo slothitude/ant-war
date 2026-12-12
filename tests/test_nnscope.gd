@@ -37,6 +37,10 @@ func _initialize() -> void:
 	test_toggle_law()
 	test_on_selection_follows()
 	test_headless_no_world()
+	test_chem_mode_cycle()
+	test_chem_refresh_cache()
+	test_chem_empty_field_grace()
+	test_chem_four_channels()
 	print("\n=== RESULTS ===")
 	print("passed %d/%d" % [passed_count, test_count])
 	if passed_count == test_count:
@@ -312,3 +316,209 @@ func test_headless_no_world() -> void:
 		"brain mode layout math runs headless too")
 	scope.free()
 	brain_scope.free()
+
+
+# ---------------------------------------------------- chem field layer ----
+# Pins the CHEM RADAR (spec 2026-12-12 §9, lane SCOPE-CHEM):
+#   - mode cycle law: while open TAB cycles brain -> chem -> brain (ESC still
+#     closes; selection-follow unchanged); with NO sim context TAB keeps the
+#     legacy close law (the field seam is another lane's landing)
+#   - the cache law: one read() per tile ONCE per CHEM_REFRESH_SEC; redraws
+#     and in-window ticks never re-sample
+#   - empty-field grace: no field / a field-less sim -> paper tiles at zero,
+#     layout math + footer note, never a crash
+#   - four channels: the cache holds 4 channel grids with distinct values,
+#     read defensively through BOTH key styles (Channel ints and names)
+
+class ChemField extends RefCounted:
+	var calls: int = 0
+	var samples: Dictionary = {}   # channel key -> strength (mixed key styles)
+	var first_pos := Vector3.ZERO
+
+	func read(pos: Vector3) -> Dictionary:
+		if calls == 0:
+			first_pos = pos
+		calls += 1
+		return samples.duplicate()
+
+
+class ChemSim extends RefCounted:
+	var world_bounds := Rect2(-50, -50, 100, 100)
+	var field = null
+	var field_override = null      # returned instead of field when set
+
+	func get_pheromone_field():
+		return field_override if field_override != null else field
+
+
+class ChemSimVar extends RefCounted:
+	# the LANDED seam shape: the sim carries the field as a plain `pheromones`
+	# var (no getter method) — the scope's resolver must accept both shapes
+	var world_bounds := Rect2(-50, -50, 100, 100)
+	var pheromones = null
+
+
+func test_chem_mode_cycle() -> void:
+	var scope = _mk()
+	# no sim context (pure headless): TAB keeps the legacy close law
+	scope.selection_provider = func(): return [7]
+	_press(scope, KEY_TAB)
+	_check(scope.is_open(), "chem cycle: opens over the selection")
+	_check(scope.view_mode == "brain", "a fresh open starts on the brain view")
+	_press(scope, KEY_TAB)
+	_check(not scope.is_open(),
+		"no sim context: TAB still closes (the legacy toggle law)")
+	scope.free()
+	# with a sim context (even a field-less one): TAB cycles, ESC closes
+	var scope2 = _mk()
+	var sim = ChemSim.new()        # field stays null -> chem renders offline
+	scope2.sim_provider = func(): return sim
+	scope2.selection_provider = func(): return [7]
+	_press(scope2, KEY_TAB)
+	_check(scope2.is_open() and scope2.view_mode == "brain",
+		"opens on the brain view even with a sim context")
+	_press(scope2, KEY_TAB)
+	_check(scope2.is_open() and scope2.view_mode == "chem",
+		"TAB cycles brain -> chem while open")
+	_check(scope2.title == "ANT #7", "chem mode keeps the selection's title")
+	_check("chem" in scope2._footer_hint(), "the footer names the chem mode")
+	_press(scope2, KEY_TAB)
+	_check(scope2.is_open() and scope2.view_mode == "brain",
+		"TAB cycles chem -> brain")
+	_press(scope2, KEY_TAB)
+	_check(scope2.is_open() and scope2.view_mode == "chem", "the cycle loops")
+	_press(scope2, KEY_ESCAPE)
+	_check(not scope2.is_open() and scope2.view_mode == "brain",
+		"ESC closes and the next open starts on brain again")
+	_press(scope2, KEY_TAB)
+	scope2.on_selection([9])
+	_check(scope2.is_open() and scope2.title == "ANT #9",
+		"selection-follow is unchanged across the cycle")
+	_check(scope2.MODES == ["brain", "chem"], "the cycle is exactly brain -> chem")
+	scope2.free()
+
+
+func test_chem_refresh_cache() -> void:
+	var scope = _mk()
+	var field = ChemField.new()
+	field.samples = {0: 0.5}       # channel key style: the Channel int
+	var sim = ChemSim.new()
+	sim.field = field
+	scope.sim_provider = func(): return sim
+	scope.open_for_ant(3)
+	_check(field.calls == 0, "the brain view never samples the field")
+	scope.selection_provider = func(): return [3]
+	_press(scope, KEY_TAB)         # the cycle INTO chem refreshes immediately
+	_check(scope.view_mode == "chem", "refresh law: the cycle enters chem")
+	var per_refresh: int = scope.CHEM_GRID * scope.CHEM_GRID
+	var after_entry: int = field.calls
+	_check(after_entry == per_refresh,
+		"entering chem samples one read per tile (%d calls)" % after_entry)
+	_check(scope._chem_ready and scope._chem_cache.size() == scope.CHEM_CHANNELS.size(),
+		"after refresh the cache is populated")
+	_check(absf(scope.chem_tile_strength(0, 0, 0) - 0.5) < 1e-6,
+		"the cache carries the sampled strengths")
+	var bounds: Rect2 = scope._chem_bounds()
+	_check(bounds.has_point(Vector2(field.first_pos.x, field.first_pos.z)),
+		"tile centers are sampled inside the sim world bounds")
+	# redraws never re-sample (the cache law) — _redraw drives the draw child
+	scope._redraw()
+	_check(field.calls == after_entry, "redraws do not re-sample")
+	# ticks within CHEM_REFRESH_SEC do not re-sample either
+	scope.tick(scope.CHEM_REFRESH_SEC * 0.5)
+	scope.tick(scope.CHEM_REFRESH_SEC * 0.4)
+	_check(field.calls == after_entry,
+		"ticks within CHEM_REFRESH_SEC do not re-sample")
+	# crossing the window re-samples exactly once per window
+	scope.tick(scope.CHEM_REFRESH_SEC)   # 0.9 + 1.0 >= 1.0
+	_check(field.calls == after_entry + per_refresh,
+		"crossing CHEM_REFRESH_SEC re-samples the grid once")
+	scope.free()
+
+
+func test_chem_empty_field_grace() -> void:
+	var scope = _mk()
+	var sim = ChemSim.new()        # get_pheromone_field() -> null
+	scope.sim_provider = func(): return sim
+	scope.open_for_ant(11)
+	scope.cycle_view_mode()
+	_check(scope.view_mode == "chem", "empty field: the chem view still opens")
+	_check(not scope._chem_ready and scope._chem_cache.is_empty(),
+		"empty field: no cache is built")
+	_check(scope.chem_tile_strength(0, 0, 0) == 0.0, "empty field: tiles read zero")
+	_check(scope.chem_channel_max(0) == 0.0, "empty field: the channel max is zero")
+	_check("field offline" in scope._footer_hint(), "the footer says field offline")
+	_check("OFFLINE" in scope._mode_tag(), "the header tag says offline")
+	# layout math must run headless without a field and stay on the card
+	var g: Dictionary = scope._chem_geometry(Vector2(800, 600))
+	_check(g["tiles"].size() == scope.CHEM_CHANNELS.size(),
+		"empty field: four mini heat-grids are laid out")
+	var inside := true
+	var square := true
+	var area: Rect2 = g["area"]
+	for t_v in g["tiles"]:
+		var t: Rect2 = t_v
+		inside = inside and area.encloses(t)
+		square = square and absf(t.size.x - t.size.y) < 0.01
+	_check(inside, "the four mini grids stay inside the card area")
+	_check(square, "the four mini grids are square")
+	# defensive seam law: a sim WITHOUT get_pheromone_field is offline too
+	scope.sim_provider = func(): return RefCounted.new()
+	scope.refresh_chem()
+	_check(not scope._chem_ready, "a sim without get_pheromone_field is offline")
+	# and so is a field WITHOUT read()
+	var sim2 = ChemSim.new()
+	sim2.field_override = RefCounted.new()
+	scope.sim_provider = func(): return sim2
+	scope.refresh_chem()
+	_check(not scope._chem_ready, "a field without read() is offline")
+	# an offline chem view still ticks and cycles without a crash
+	scope.tick(0.5)
+	scope.cycle_view_mode()
+	_check(scope.is_open() and scope.view_mode == "brain",
+		"offline chem ticks and cycles back without a crash")
+	scope.free()
+
+
+func test_chem_four_channels() -> void:
+	var scope = _mk()
+	var field = ChemField.new()
+	# deliberately MIXED key styles: Channel ints AND channel names
+	field.samples = {0: 0.9, "ENEMY": 0.2, 2: 0.7, "SCOUT": 0.1}
+	var sim = ChemSim.new()
+	sim.field = field
+	scope.sim_provider = func(): return sim
+	scope.open_for_ant(5)
+	scope.cycle_view_mode()
+	_check(scope._chem_cache.size() == 4, "the cache holds 4 channel grids")
+	var expected := [0.9, 0.2, 0.7, 0.1]
+	for ci in range(4):
+		var v0: float = scope.chem_tile_strength(ci, 0, 0)
+		_check(absf(v0 - float(expected[ci])) < 1e-6,
+			"channel %d sampled its own strength (defensive key law)" % ci)
+		_check(scope.chem_channel_max(ci) > 0.0, "channel %d carries a max" % ci)
+		var distinct := true
+		for cj in range(4):
+			if cj != ci and absf(scope.chem_tile_strength(cj, 0, 0) - v0) < 1e-6:
+				distinct = false
+		_check(distinct, "channel %d differs from the others" % ci)
+	_check(scope.CHEM_CHANNELS == ["FOOD", "ENEMY", "HOME", "SCOUT"],
+		"the channels are in spec §9 order")
+	var hues: Array = scope.CHEM_HUES
+	_check(hues.size() == 4, "four channel hues")
+	var uniq := true
+	for i in range(hues.size()):
+		for j in range(i + 1, hues.size()):
+			if hues[i] == hues[j]:
+				uniq = false
+	_check(uniq, "the four channel hues differ")
+	# the LANDED seam shape: a sim carrying the field as the `pheromones` var
+	# (no getter) resolves too, and samples the same strengths
+	var sim_var = ChemSimVar.new()
+	sim_var.pheromones = field
+	scope.sim_provider = func(): return sim_var
+	scope.refresh_chem()
+	_check(scope._chem_ready, "the landed `pheromones`-var seam resolves too")
+	_check(absf(scope.chem_tile_strength(0, 0, 0) - 0.9) < 1e-6,
+		"the var-shaped field samples the same strengths")
+	scope.free()

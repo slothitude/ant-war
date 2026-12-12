@@ -26,6 +26,8 @@ class_name MatchRunner
 
 const TICK_RATE := 20.0
 const WORLD_HALF := 50.0
+# The chem radar field (untyped const per the class-cache ordering law).
+const PheromoneFieldScript = preload("res://scripts/simulation/pheromone_field.gd")
 # Standard match setup — the game's own nest columns (world_controller:
 # CUTAWAY_X_OFF = 32; player colony grid col 20 -> sim x -12, enemy col 44
 # -> sim x +24).
@@ -52,7 +54,7 @@ const DEFAULT_ELO := 1500.0
 # OBSERVED sim state only (M3 law); deterministic ordering (sorted ids) so
 # the same seed + same brains render byte-identical strings tick for tick.
 
-const CASTE_NAMES: Array[String] = ["worker", "soldier", "queen", "male"]
+const CASTE_NAMES: Array[String] = ["worker", "soldier", "queen", "male", "scout"]
 const TASK_NAMES: Array[String] = ["idle", "move", "forage", "build", "attack", "defend", "nurse", "dig"]
 
 
@@ -169,6 +171,11 @@ class BrainSim extends AntSimulation:
 		if threat != null:
 			threat_dist = ant.position.distance_to(threat.position)
 			threat_health = threat.health / maxf(threat.max_health, 0.001)
+		# THE CHEM RADAR (P1): the four pheromone strengths under the ant ARE
+		# the ant's vision — the field feeds the brain directly (spec sec 9).
+		var ph_read: Dictionary = {}
+		if pheromones != null:
+			ph_read = pheromones.read(ant.position)
 		var ant_f: Dictionary = {
 			"health": ant.health,
 			"health_fraction": health_fraction,
@@ -190,12 +197,13 @@ class BrainSim extends AntSimulation:
 			"threat": 0.0 if threat == null else 1.0,
 			"threat_dist": threat_dist,
 			"threat_health_fraction": threat_health,
-			# The pheromone channels land with the pheromone milestone; present
-			# at 0.0 so nets written to the spec's example input list degrade
-			# cleanly instead of erroring on missing features.
-			"food_ph": 0.0,
-			"enemy_ph": 0.0,
-			"home_ph": 0.0,
+			# The pheromone channels (spec sec 1 input list + scout_ph from P1):
+			# present even when the field is absent so nets written to the
+			# spec's example input list degrade cleanly instead of erroring.
+			"food_ph": float(ph_read.get(PheromoneFieldScript.Channel.FOOD, 0.0)),
+			"enemy_ph": float(ph_read.get(PheromoneFieldScript.Channel.ENEMY, 0.0)),
+			"home_ph": float(ph_read.get(PheromoneFieldScript.Channel.HOME, 0.0)),
+			"scout_ph": float(ph_read.get(PheromoneFieldScript.Channel.SCOUT, 0.0)),
 			"dig_score": 0.0,
 		}
 		var cand: Dictionary = {}
