@@ -1,6 +1,13 @@
 # ANT WAR — Full Game Design
 
-**Version:** 2.0 · 2026-12-11
+**Version:** 2.1 · 2026-12-12
+**LORE (owner canon, 2026-12-12):** ants were miniaturized by scientists to
+become little autonomous robots running **their own ML neural networks**.
+The game is the **building and training of these little ant nets to win** —
+and the ants got guns. The sim's closed-enum decision gates ARE the ants'
+neural nets made legible (see the NN Simulator, §8.x roadmap); task
+softmax over candidate logits is their thinking, made visible (NN Simulator
+slice, on the roadmap).
 **Foundation:** docs/PROJECT_SPEC.md (v1.0, locked design decisions)
 **Status:** M1 COMPLETE (2026-12-11 — 16/16 + 17/17 suites ×2 consecutive; benchmark avg 7539 ticks/s @ 40 ants; import clean)
 
