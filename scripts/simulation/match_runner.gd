@@ -44,6 +44,71 @@ const TIEBREAK_FOOD_SCALE := 0.01  # 100 stored food counts as 1 ant
 
 const DEFAULT_ELO := 1500.0
 
+# --- THE WORLD STATE STRING -------------------------------------------------
+#
+# The agent war's shared language: the ENTIRE battle rendered as one plain
+# txt string, one entity per line. Anything that can read text — an LLM
+# agent, a human, a log file — can read this and know the war. Built from
+# OBSERVED sim state only (M3 law); deterministic ordering (sorted ids) so
+# the same seed + same brains render byte-identical strings tick for tick.
+
+const CASTE_NAMES: Array[String] = ["worker", "soldier", "queen", "male"]
+const TASK_NAMES: Array[String] = ["idle", "move", "forage", "build", "attack", "defend", "nurse", "dig"]
+
+
+## The whole world as a simple txt string. Format (one entity per line):
+##   TICK <n> ALIVE A=<pop> B=<pop>
+##   COLONY A nest=(x,z) food=<granary> pop=<n>
+##   FOOD <id> amt=<remaining> pos=(x,z)
+##   ANT <id> A worker forage pos=(x,z) hp=<fraction> load=<carried>
+## Colonies are labeled A / B in sorted colony-id order (A = first added).
+static func world_state_text(sim, tick: int) -> String:
+	var labels: Dictionary = {}  # colony_id -> "A"/"B"
+	var col_ids: Array = sim.colonies.keys()
+	col_ids.sort()
+	for i in range(col_ids.size()):
+		labels[int(col_ids[i])] = char(65 + i) if i < 26 else str(col_ids[i])
+	var alive := {1: 0, 2: 0}
+	for ant in sim.ants.values():
+		if ant.is_alive and labels.has(int(ant.colony_id)):
+			var label: String = labels[int(ant.colony_id)]
+			var idx := 1 if label == "A" else 2
+			alive[idx] = alive.get(idx, 0) + 1
+	var lines: Array[String] = []
+	lines.append("TICK %d ALIVE A=%d B=%d" % [tick, alive[1], alive[2]])
+	for cid in col_ids:
+		var col = sim.colonies[cid]
+		var pop := 0
+		for ant in sim.ants.values():
+			if ant.is_alive and int(ant.colony_id) == int(cid):
+				pop += 1
+		lines.append("COLONY %s nest=(%.1f,%.1f) food=%.1f pop=%d" % [
+			labels[int(cid)], col.nest_position.x, col.nest_position.z,
+			float(col.granary.food), pop])
+	var src_ids: Array = sim.food_sources.keys()
+	src_ids.sort()
+	for sid in src_ids:
+		var src = sim.food_sources[sid]
+		if not src.depleted:
+			lines.append("FOOD %d amt=%.1f pos=(%.1f,%.1f)" % [
+				int(sid), float(src.amount), src.position.x, src.position.z])
+	var ant_ids: Array = sim.ants.keys()
+	ant_ids.sort()
+	for aid in ant_ids:
+		var ant = sim.ants[aid]
+		if not ant.is_alive:
+			continue
+		var label: String = labels.get(int(ant.colony_id), "S%d" % int(ant.colony_id))
+		var caste := int(ant.caste)
+		var task := int(ant.task)
+		lines.append("ANT %d %s %s %s pos=(%.1f,%.1f) hp=%.2f load=%.1f" % [
+			int(aid), label,
+			CASTE_NAMES[caste] if caste >= 0 and caste < CASTE_NAMES.size() else str(caste),
+			TASK_NAMES[task] if task >= 0 and task < TASK_NAMES.size() else str(task),
+			ant.position.x, ant.position.z,
+			ant.health / maxf(ant.max_health, 0.001), float(ant.carry_food)])
+	return "\n".join(lines) + "\n"
+
 
 class BrainSim extends AntSimulation:
 	## The sim with the brain seam bolted onto the threat gate. Colonies with
@@ -151,7 +216,11 @@ class BrainSim extends AntSimulation:
 ## sets ({} = stock). Returns the report:
 ##   {winner "A"/"B"/"draw", ticks, survivors {a_total, b_total},
 ##    food_a, food_b, dug_a, dug_b, kills_a, kills_b}
-func run(brains_a: Dictionary, brains_b: Dictionary, p_seed: int, ticks_max: int) -> Dictionary:
+func run(brains_a: Dictionary, brains_b: Dictionary, p_seed: int, ticks_max: int,
+		on_state: Callable = Callable()) -> Dictionary:
+	# on_state (optional): called every tick as on_state.call(tick, world_txt)
+	# — the war feed. Cheap to ignore; when null the match runs exactly as
+	# before (the state string only exists when someone asks for it).
 	seed(p_seed)  # the global RNG is the sim's only dice (calm defend patrol)
 	var sim := BrainSim.new()
 	sim.tick_rate = TICK_RATE
@@ -179,6 +248,8 @@ func run(brains_a: Dictionary, brains_b: Dictionary, p_seed: int, ticks_max: int
 	while tick < budget:
 		sim._physics_process(dt)
 		tick += 1
+		if on_state.is_valid():
+			on_state.call(tick, world_state_text(sim, tick))
 		var annih: int = ColonyAI.check_annihilation(sim)
 		if annih >= 0:
 			decided_colony = annih
