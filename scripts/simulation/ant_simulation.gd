@@ -412,7 +412,13 @@ func _threat_gate_due(ant: AntState) -> bool:
 func _combat_poll(ant: AntState) -> AntState:
 	var nearest: AntState = null
 	var nearest_dist: float = INF
-	for other in get_nearby_ants(ant.position, Combat.ENGAGE_RANGE):
+	# SIGHT LAW (tanks, owner canon "the ants got guns"): a soldier sees to
+	# RIFLE range — without this the 6 m weapon is dead code (the gate only
+	# woke at ENGAGE_RANGE 1.2 m, so fire only ever happened in the last
+	# 0.6 m of a melee approach). Everyone else keeps mandible sight.
+	var sight: float = Combat.RANGED_RANGE \
+			if ant.caste == AntState.Caste.SOLDIER else Combat.ENGAGE_RANGE
+	for other in get_nearby_ants(ant.position, sight):
 		if other.id == ant.id or other.colony_id == ant.colony_id:
 			continue
 		var d: float = ant.position.distance_to(other.position)
@@ -431,7 +437,15 @@ func _run_threat_gate(ant: AntState) -> void:
 	match decision:
 		Combat.ThreatDecision.ENGAGE:
 			if threat != null:
-				ant.set_task(AntState.Task.ATTACK, threat.id)
+				# TANK LAW: a DEFEND soldier holds the post — it fires at
+				# sight but never converts to the ATTACK chase (defense
+				# solidity; the rifle makes holding-and-shooting real).
+				# Everyone else takes the chase.
+				if ant.task == AntState.Task.DEFEND:
+					_try_fire(ant, threat,
+							ant.position.distance_to(threat.position))
+				else:
+					ant.set_task(AntState.Task.ATTACK, threat.id)
 				_broadcast_alarm(ant, threat.position)
 		Combat.ThreatDecision.RETREAT:
 			ant.set_task(AntState.Task.MOVE, ant.nest_position)
