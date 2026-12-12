@@ -25,9 +25,13 @@ const SWAY_SIDE := 0.05
 # (abdomen z -2.6 to head front z 2.3): 1.64 * GUN_SCALE = 3.28 rig units
 # ≈ 67% of the body — inside the 60-80%-of-body law.
 const GUN_PATH := "res://assets/kenney/blaster-kit/Models/GLB format/blaster-e.glb"
-const GUN_SCALE := 2.0                        # gun rig-length ≈ 2/3 of body
-const GUN_MOUNT := Vector3(0.24, 0.16, 1.3)   # held alongside the head
-const GUN_PITCH_RAD := -0.1                   # slight aim-down tilt
+# TURRET LAW (owner directive 12-12: "the gun needs to be like a turret on
+# the back"): the blaster mounts on the ABDOMEN DECK — elevated, barrel
+# forward over the thorax, muzzle reaching the head base. A tank turret
+# riding the gait sway.
+const GUN_SCALE := 2.4                        # barrel reaches z ≈ 0.8 (past the thorax)
+const GUN_MOUNT := Vector3(0, 0.88, -1.2)     # abdomen deck, midline
+const GUN_PITCH_RAD := 0.06                   # slight muzzle elevation
 const GUN_OUTLINE_WIDTH := 0.03               # gun's own units (~1.64 long)
 
 # RECOIL (owner directive 12-12: "it should shock the ants body when it
