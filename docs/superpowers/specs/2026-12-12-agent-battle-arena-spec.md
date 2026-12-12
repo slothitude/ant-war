@@ -193,3 +193,12 @@ at every point of earth is an ADDRESS.
 - Fallback law: with no gradient (fresh map), stock behavior keeps
   (known-sources, orders) — the radar augments, never replaces the
   order grammar.
+
+- **PER SPECIES (owner, 12-12: "all species of ants make this up for
+  themselves")**: chemotaxis is not one hardcoded law — EVERY species
+  evolves its own reading of the 4-channel field. Baseline flavor:
+  ARMY reads ENEMY strongest, LEAF_CUTTER reads FOOD strongest,
+  FIRE balances, CARPENTER weights HOME/dig. In the arena the real
+  versions are the AGENTS': brain files are per role × per species,
+  so each species' nets learn their own chemotaxis. The stock laws
+  are just the wild-type.
