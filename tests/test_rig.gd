@@ -21,6 +21,9 @@ func run_tests() -> void:
 	test_queen_rig_has_no_gun()
 	test_gun_is_toon_and_outlined()
 	test_gun_scales_by_named_const()
+	test_cannon_path_selection_by_age()
+	test_veteran_swap_rearms_the_mount()
+	test_worker_never_gains_the_cannon()
 	test_tracers_guard_without_sim_api()
 	test_tracer_pool_matches_projection()
 	test_tracers_pool_not_respawned()
@@ -117,6 +120,76 @@ func test_gun_scales_by_named_const() -> void:
 	if gun:
 		assert_equal(gun.scale, Vector3.ONE * AntVisual.GUN_SCALE,
 			"test_gun_scales_by_named_const")
+	visual.free()
+
+# --- GEN-1 cannon (age law, polish lane 12-12) ------------------------------
+
+func test_cannon_path_selection_by_age() -> void:
+	# The deterministic law: path selection is by AGE only (plus the caste
+	# gate). Young soldiers carry the blaster...
+	assert_equal(AntVisual._wanted_gun_path(0.0, AntState.Caste.SOLDIER),
+		AntVisual.GUN_PATH, "test_cannon_young_soldier_keeps_blaster")
+	# ...AT the gate is still young (the swap is strictly ABOVE it)...
+	assert_equal(AntVisual._wanted_gun_path(AntVisual.CANNON_VETERAN_AGE,
+		AntState.Caste.SOLDIER), AntVisual.GUN_PATH,
+		"test_cannon_gate_is_exclusive")
+	# ...above it, GEN-1 veterans carry the cannon.
+	assert_equal(AntVisual._wanted_gun_path(AntVisual.CANNON_VETERAN_AGE + 1.0,
+		AntState.Caste.SOLDIER), AntVisual.CANNON_PATH,
+		"test_cannon_veteran_wants_cannon")
+	# Non-soldiers never carry, at any age.
+	assert_equal(AntVisual._wanted_gun_path(0.0, AntState.Caste.WORKER), "",
+		"test_cannon_worker_never_carries")
+	assert_equal(AntVisual._wanted_gun_path(999.0, AntState.Caste.QUEEN), "",
+		"test_cannon_queen_never_carries")
+
+func test_veteran_swap_rearms_the_mount() -> void:
+	var visual = AntVisual.new()
+	visual.caste_id = AntState.Caste.SOLDIER
+	visual._build_rig()
+	var young_gun = _gun_of(visual)
+	assert_true(young_gun != null, "test_veteran_swap_young_gun_present")
+	# Cross the veteran gate at runtime through the real projection API: the
+	# mount must re-arm a FRESH Gun node (model availability may differ, but
+	# the swap + the XIII recipe are the law under test).
+	var ant = AntState.new(7, AntState.Species.FIRE, AntState.Caste.SOLDIER)
+	ant.age = AntVisual.CANNON_VETERAN_AGE + 1.0
+	visual.update_from_simulation(ant, 0.016)
+	var veteran_gun = _gun_of(visual)
+	assert_true(veteran_gun != null, "test_veteran_swap_still_armed")
+	assert_true(veteran_gun != young_gun, "test_veteran_swap_rearms_mount")
+	if veteran_gun != null:
+		var meshes: int = 0
+		var toon: int = 0
+		var outlined: int = 0
+		for mi in veteran_gun.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh == null or mi.name == "Outline":
+				continue
+			meshes += 1
+			var m = mi.get_active_material(0)
+			if m != null and m.diffuse_mode == BaseMaterial3D.DIFFUSE_TOON:
+				toon += 1
+			if mi.find_child("Outline", false, false) != null:
+				outlined += 1
+		assert_true(meshes > 0 and toon == meshes and outlined == meshes,
+			"test_veteran_swap_keeps_toon_recipe")
+	# Same ant, one tick later (age unchanged): the mount is STABLE — no
+	# per-frame re-arm churn.
+	ant.age = AntVisual.CANNON_VETERAN_AGE + 1.1
+	visual.update_from_simulation(ant, 0.016)
+	assert_true(_gun_of(visual) == veteran_gun,
+		"test_veteran_swap_is_stable_per_frame")
+	visual.free()
+
+func test_worker_never_gains_the_cannon() -> void:
+	# GEN-1 is soldiers-only: an ancient worker still fights bare-mandibled.
+	var visual = AntVisual.new()
+	visual.caste_id = AntState.Caste.WORKER
+	visual._build_rig()
+	var ant = AntState.new(8, AntState.Species.FIRE, AntState.Caste.WORKER)
+	ant.age = AntVisual.CANNON_VETERAN_AGE + 10.0
+	visual.update_from_simulation(ant, 0.016)
+	assert_true(_gun_of(visual) == null, "test_cannon_worker_stays_bare")
 	visual.free()
 
 # --- tracer pool (WorldController over TANK-SIM's real projectile API) ----

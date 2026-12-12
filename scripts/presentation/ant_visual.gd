@@ -58,10 +58,10 @@ const SPECIES_SHELL := {
 # Shared resources: 40 ants reuse the same meshes and materials.
 static var _mesh_cache: Dictionary = {}
 static var _mat_cache: Dictionary = {}
-# Soldier gun: the PackedScene is cached once per run; a failed load is
-# warned exactly once, then every soldier just fights bare-mandibled.
-static var _gun_scene: PackedScene = null
-static var _gun_load_tried := false
+# Soldier guns: PackedScenes cached once per run per path; a failed load is
+# warned exactly once, then cached as null (no loader thrash).
+static var _scene_cache: Dictionary = {}   # path -> PackedScene or null
+static var _scene_warned: Dictionary = {}  # paths already warned about
 
 var _rig: Node3D
 var _body: Node3D
@@ -70,6 +70,14 @@ var _gait_t := 0.0
 var _yaw := 0.0
 var _recoil_t := 0.0            # seconds left of shock (0 = settled)
 var _seen_shot_tick := -1       # the last_shot_tick this rig already reacted to
+# GEN-1: the ant's age rides in every frame from AntState (age-only law).
+var age_seconds := 0.0
+# The generation of gun actually mounted ("blaster" | "cannon" | "" = bare).
+# It may differ from the wanted one when a model failed to import (fallback).
+var _gun_kind := ""
+# Set when the cannon scene failed to load THIS run: the fallback mount
+# stands and the per-frame gate stops retrying the missing resource.
+var _cannon_blocked := false
 
 func _ready() -> void:
 	_build_rig()
@@ -88,7 +96,7 @@ func _build_rig() -> void:
 	_rig.add_child(_body)
 	_build_body(_body)
 	_build_legs(_rig)
-	_attach_gun()   # caste law: soldiers visibly carry a blaster
+	_attach_gun()   # caste law: soldiers carry their generation's gun
 
 func _build_body(parent: Node3D) -> void:
 	var shell := _shell_material()
@@ -167,25 +175,47 @@ func _build_leg(parent: Node3D, mat: Material, side: float, i: int,
 
 # ------------------------------------------------------------- soldier gun --
 
-## Mount the blaster on a SOLDIER rig (caste law: workers/queens never carry).
+## Mount the generation-appropriate gun on a SOLDIER rig (caste law:
+## workers/queens never carry; GEN-1 law: veterans carry the cannon).
 ## The gun is an import-pipeline PackedScene instance — toon-banded and ink-
 ## outlined with the rig's own XIII recipe so it reads as one sculpt.
+## Both generations ride the SAME abdomen-deck turret mount.
 func _attach_gun() -> void:
 	if caste_id != AntState.Caste.SOLDIER:
 		return   # caste law: only soldiers carry
-	var packed := _gun_packed_scene()
+	var wanted_kind := "cannon" if age_seconds > CANNON_VETERAN_AGE else "blaster"
+	if wanted_kind == _gun_kind:
+		return   # already carrying this generation's gun
+	var packed := _gun_packed_scene(
+		CANNON_PATH if wanted_kind == "cannon" else GUN_PATH)
 	if packed == null:
-		return   # failed load already warned once; no gun, no crash
+		# Model not importable yet (the cannon .blend needs the owner's
+		# Blender import): fall back to the blaster rather than going bare,
+		# and remember the miss so the per-frame gate never thrashes.
+		if wanted_kind == "cannon":
+			_cannon_blocked = true
+		wanted_kind = "blaster"
+		packed = _gun_packed_scene(GUN_PATH)
+		if packed == null:
+			return   # failed load already warned once; no gun, no crash
+	# Swap: retire the old mount before the new one goes on.
+	for old in _body.get_children():
+		if old.name == "Gun":
+			_body.remove_child(old)
+			old.free()
 	var gun := packed.instantiate()
 	if gun == null or not (gun is Node3D):
 		return
+	_gun_kind = wanted_kind
 	gun.name = "Gun"
 	_body.add_child(gun)   # rides the body's gait sway, like a carried arm
 	gun.position = GUN_MOUNT
 	gun.rotation.x = GUN_PITCH_RAD
-	gun.scale = Vector3.ONE * GUN_SCALE
-	# XIII pass on the blaster's meshes (same recipe as NatureLoader's
+	gun.scale = Vector3.ONE * (CANNON_SCALE if wanted_kind == "cannon" else GUN_SCALE)
+	# XIII pass on the gun's meshes (same recipe as NatureLoader's
 	# _xiii_pass, applied per instance — the cached scene is never mutated).
+	var outline_width := CANNON_OUTLINE_WIDTH if wanted_kind == "cannon" \
+		else GUN_OUTLINE_WIDTH
 	for node in gun.find_children("*", "MeshInstance3D", true, false):
 		var mi: MeshInstance3D = node
 		if mi.mesh == null:
@@ -195,19 +225,64 @@ func _attach_gun() -> void:
 			if m != null:
 				NatureLoader.toonify(m)
 				mi.set_surface_override_material(s, m)
-		NatureLoader.add_outline(mi, GUN_OUTLINE_WIDTH)
+		NatureLoader.add_outline(mi, outline_width)
 
-static func _gun_packed_scene() -> PackedScene:
-	if _gun_load_tried:
-		return _gun_scene
-	_gun_load_tried = true
-	# Import-pipeline load (pck-safe in exports and dev). Raw-path GLTF +
-	# globalize_path is the named past bug class — same law as NatureLoader.
-	_gun_scene = load(GUN_PATH)
-	if _gun_scene == null:
-		push_warning("AntVisual: blaster failed to load/import: " + GUN_PATH
-			+ " — soldiers fight bare-mandibled")
-	return _gun_scene
+## Per-frame GEN-1 gate: re-arm when the ant's age crosses the veteran gate
+## (age-only law). Cheap: no tree search unless the generation changed; a
+## cannon that failed to import blocks the retry so the fallback mount is
+## mounted once at the crossing and never thrashed per frame.
+func _refresh_gun() -> void:
+	if caste_id != AntState.Caste.SOLDIER:
+		return
+	var wanted_kind := "cannon" if age_seconds > CANNON_VETERAN_AGE else "blaster"
+	if wanted_kind == _gun_kind:
+		return
+	if wanted_kind == "cannon" and _cannon_blocked:
+		return
+	_attach_gun()
+
+# GEN-1 CANNON (owner canon 12-12: "1st generation ants" carried cannons):
+# soldiers of an older AGE swap the blaster for the cannon. The swap is by
+# age only — a deterministic presentation law (no RNG, no colony state).
+const CANNON_VETERAN_AGE := 90.0   # seconds of ant.age; ABOVE this = veteran
+# BLOCKER (12-12): the only cannon source is cannon_01_1k.blend, and Godot
+# imports .blend ONLY when the editor's Blender path is set
+# (filesystem/import/blender/blender_path is "" in editor_settings-4.7.tres),
+# so headless load() returns null today. The path below is the importable
+# res:// path — once the owner enables Blender import (or drops an exported
+# cannon_01.glb next to the .blend and flips this const), GEN-1 veterans
+# re-arm automatically with zero other edits.
+const CANNON_PATH := "res://assets/blender-scenes/cannon_01/cannon_01_1k.blend"
+# Mount law: the cannon rides the SAME abdomen-deck turret consts as the
+# blaster (GUN_MOUNT/GUN_PITCH above). Scale estimate ~70% of the 4.9-unit
+# body (the PolyHaven cannon is ~2.4 m at glb scale) — re-measure the AABB
+# once the model actually imports.
+const CANNON_SCALE := 1.4
+const CANNON_OUTLINE_WIDTH := 0.02   # cannon's own units
+
+static func _wanted_gun_path(age: float, caste: AntState.Caste) -> String:
+	## The deterministic GEN-1 law: non-soldiers never carry; soldiers above
+	## the veteran gate carry the cannon, everyone younger the blaster.
+	if caste != AntState.Caste.SOLDIER:
+		return ""
+	if age > CANNON_VETERAN_AGE:
+		return CANNON_PATH
+	return GUN_PATH
+
+static func _gun_packed_scene(path: String) -> PackedScene:
+	## Import-pipeline load, cached per path (pck-safe in exports and dev).
+	## Raw-path GLTF + globalize_path is the named past bug class — same law
+	## as NatureLoader. A failed load is warned exactly once per path, then
+	## cached as null so it never thrashes the loader.
+	if _scene_cache.has(path):
+		return _scene_cache[path]
+	var packed := load(path) as PackedScene
+	if packed == null and not _scene_warned.has(path):
+		_scene_warned[path] = true
+		push_warning("AntVisual: gun model failed to load/import: " + path
+			+ " — that generation keeps the previous gun")
+	_scene_cache[path] = packed
+	return packed
 
 func update_from_simulation(ant: Object, delta: float) -> void:
 	if ant == null:
@@ -216,6 +291,12 @@ func update_from_simulation(ant: Object, delta: float) -> void:
 		_build_rig()   # lazy build: works even before tree entry (headless tests)
 	# AntContainer sits at the origin, so local position == world position.
 	position = ant.position
+
+	# GEN-1 CANNON: the age rides in every frame; the mount re-arms once the
+	# ant crosses the veteran gate (deterministic: age only, no RNG).
+	if "age" in ant:
+		age_seconds = ant.age
+		_refresh_gun()
 
 	var speed: float = ant.velocity.length()
 	if speed > 0.05:

@@ -30,6 +30,11 @@ func run_tests() -> void:
 
 	test_field_deposit_read_and_clamp()
 	test_field_decay_and_total_mass()
+	test_ttl_hard_expiry_at_thirty_seconds()
+	test_ttl_decay_cannot_outlive_the_window()
+	test_ttl_renewal_resets_the_clock()
+	test_ttl_renew_every_ten_survives_sixty()
+	test_ttl_diffused_mist_cannot_outlive_the_news()
 	test_field_diffusion_spreads_and_conserves()
 	test_read_gradient_points_at_scent()
 	test_relay_fraction_and_clamp()
@@ -137,6 +142,120 @@ func test_field_decay_and_total_mass() -> void:
 		field.tick(0.05)
 	assert_approx_equal(field.channel_total(Pher.Channel.FOOD), 0.0, 0.0001, "test_decay_empties_the_field")
 	assert_equal(field.active_cell_count(Pher.Channel.FOOD), 0, "test_epsilon_frees_dead_cells")
+
+# --- 2b. THE 30-SECOND LAW (P4, spec sec 12): hard expiry past renewal ----
+
+## THE LAW: a cell-channel EXPIRES (hard zero, dropped from the sparse store)
+## PHER_LIFE_SEC after its LAST renewal. The decay curve only fades scent
+## INSIDE the window; the wall at its end is the TTL, not the fade.
+func test_ttl_hard_expiry_at_thirty_seconds() -> void:
+	var field = _new_field()
+	var pos := Vector3(1, 0, 1)
+	field.deposit(pos, Pher.Channel.FOOD, 10.0)
+	# 599 ticks of 0.05 = 29.95 s of silence: still inside the window, alive.
+	for i in range(599):
+		field.tick(0.05)
+	assert_true(float(field.read(pos)[Pher.Channel.FOOD]) > 0.0, "test_ttl_alive_at_29_95s")
+	assert_true(field.cell_age(pos, Pher.Channel.FOOD) < Pher.PHER_LIFE_SEC,
+		"test_ttl_age_inside_window",
+		"age=" + str(field.cell_age(pos, Pher.Channel.FOOD)))
+	# The 600th tick crosses the wall: hard zero, books freed.
+	field.tick(0.05)
+	assert_approx_equal(float(field.read(pos)[Pher.Channel.FOOD]), 0.0, 0.0001, "test_ttl_dead_at_30s")
+	assert_equal(field.active_cell_count(Pher.Channel.FOOD), 0, "test_ttl_expiry_frees_the_store")
+	assert_approx_equal(field.channel_total(Pher.Channel.FOOD), 0.0, 0.0001, "test_ttl_total_zeroed")
+	assert_true(field.cell_age(pos, Pher.Channel.FOOD) < 0.0, "test_ttl_expired_cell_has_no_age")
+
+## Decay alone would keep a strong deposit alive well past 30 s — the TTL
+## supersedes it. At 31 s the pure decay law predicts ~0.83 left; the field
+## must hold ZERO.
+func test_ttl_decay_cannot_outlive_the_window() -> void:
+	var field = _new_field()
+	var pos := Vector3(1, 0, 1)
+	field.deposit(pos, Pher.Channel.FOOD, 10.0)
+	for i in range(620):  # 31.0 s of silence, in 0.05 s ticks
+		field.tick(0.05)
+	var decay_only: float = 10.0 * pow(1.0 - Pher.PHER_DECAY_PER_SEC * 0.05, 620)
+	assert_true(decay_only > Pher.PHER_EPSILON * 100.0,
+		"test_ttl_decay_law_would_still_be_alive",
+		"decay-only prediction " + str(decay_only))
+	assert_approx_equal(float(field.read(pos)[Pher.Channel.FOOD]), 0.0, 0.0001,
+		"test_ttl_window_beats_decay")
+
+## RENEWAL RESETS AGE (spec sec 12): a fresh deposit stamps a fresh birth —
+## a walked route stays alive; silence kills.
+func test_ttl_renewal_resets_the_clock() -> void:
+	var field = _new_field()
+	var pos := Vector3(1, 0, 1)
+	field.deposit(pos, Pher.Channel.FOOD, 10.0)
+	for i in range(400):  # 20 s of silence
+		field.tick(0.05)
+	assert_approx_equal(field.cell_age(pos, Pher.Channel.FOOD), 20.0, 0.001, "test_ttl_age_tracks_silence")
+	# 20 s past the first birth is fine — then renew: the clock restarts.
+	field.deposit(pos, Pher.Channel.FOOD, 10.0)
+	assert_approx_equal(field.cell_age(pos, Pher.Channel.FOOD), 0.0, 0.001, "test_ttl_renewal_stamps_fresh_birth")
+	for i in range(400):  # 20 s MORE silence — 40 s total since the first birth
+		field.tick(0.05)
+	assert_true(float(field.read(pos)[Pher.Channel.FOOD]) > 0.0,
+		"test_ttl_renewed_cell_alive_at_40s_total",
+		"read=" + str(field.read(pos)[Pher.Channel.FOOD]))
+	assert_approx_equal(field.cell_age(pos, Pher.Channel.FOOD), 20.0, 0.001,
+		"test_ttl_renewed_cell_age_counts_from_renewal")
+
+## THE OWNER'S LOOP: renew every 10 s for 60 s -> the route is alive at 60.
+## Unrenewed, the same first deposit would be long dead (hard wall at 30 s).
+func test_ttl_renew_every_ten_survives_sixty() -> void:
+	var field = _new_field()
+	var pos := Vector3(1, 0, 1)
+	field.deposit(pos, Pher.Channel.FOOD, 10.0)
+	for decade in range(6):  # six 10 s legs, a deposit at each 10 s mark
+		for i in range(200):  # 10.0 s
+			field.tick(0.05)
+		if decade < 5:
+			field.deposit(pos, Pher.Channel.FOOD, 10.0)  # the traffic passes again
+	assert_true(float(field.read(pos)[Pher.Channel.FOOD]) > 0.1,
+		"test_ttl_traffic_keeps_the_route_alive_at_60s",
+		"read=" + str(field.read(pos)[Pher.Channel.FOOD]))
+	assert_true(field.cell_age(pos, Pher.Channel.FOOD) <= 10.05,
+		"test_ttl_last_renewal_carries",
+		"age=" + str(field.cell_age(pos, Pher.Channel.FOOD)))
+	# ...and 20 s after the last renewal the route dies: silence kills.
+	# (The 30 s wall lands on the field's OWN clock; accumulated 0.05 s float
+	# drift puts the crossing within one tick of the nominal mark, so the
+	# assert gives the expiry pass one tick of grace before demanding zero.)
+	for i in range(400):
+		field.tick(0.05)
+	assert_true(field.cell_age(pos, Pher.Channel.FOOD) >= Pher.PHER_LIFE_SEC - 0.05,
+		"test_ttl_age_at_the_wall_mark",
+		"age=" + str(field.cell_age(pos, Pher.Channel.FOOD)))
+	field.tick(0.05)  # one tick of grace crosses the wall
+	assert_approx_equal(float(field.read(pos)[Pher.Channel.FOOD]), 0.0, 0.0001,
+		"test_ttl_route_dies_without_traffic_past_80s")
+	assert_equal(field.active_cell_count(Pher.Channel.FOOD), 0,
+		"test_ttl_route_books_freed_past_80s")
+
+## Diffused mist cannot dodge the wall: a cell that receives drift mist and no
+## fresh deposit INHERITS the donor's birth, so the whole scent family expires
+## together. No eternal diffusion wavefront.
+func test_ttl_diffused_mist_cannot_outlive_the_news() -> void:
+	var field = _new_field()
+	var donor := Vector3(1, 0, 1)
+	var neighbour := Vector3(3, 0, 1)
+	field.deposit(donor, Pher.Channel.FOOD, 10.0)
+	field.tick(0.05)  # one tick: the neighbour holds inherited mist
+	assert_true(float(field.read(neighbour)[Pher.Channel.FOOD]) > 0.0, "test_ttl_mist_arrived")
+	assert_approx_equal(field.cell_age(neighbour, Pher.Channel.FOOD), 0.05, 0.001,
+		"test_ttl_mist_inherits_donor_birth")
+	for i in range(598):  # to 29.95 s — the family is still alive
+		field.tick(0.05)
+	assert_true(float(field.read(neighbour)[Pher.Channel.FOOD]) > 0.0,
+		"test_ttl_mist_alive_with_its_family_at_29_95s")
+	field.tick(0.05)  # the 30 s wall
+	assert_approx_equal(float(field.read(neighbour)[Pher.Channel.FOOD]), 0.0, 0.0001,
+		"test_ttl_mist_dies_with_the_donor")
+	assert_approx_equal(float(field.read(donor)[Pher.Channel.FOOD]), 0.0, 0.0001,
+		"test_ttl_donor_dead_at_the_wall")
+	assert_equal(field.active_cell_count(Pher.Channel.FOOD), 0, "test_ttl_whole_family_freed")
 
 # --- 3. Diffusion: scent spreads to the 4 neighbours, mass conserved -----
 
