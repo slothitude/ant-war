@@ -174,3 +174,22 @@ current flat-plane shot law already is this).
   heat) so humans watch the radar too.
 - Fire control: elevation + bearing only — no homing, no prediction
   (canon).
+
+## 10. P2 — LOCATIONS COMMUNICATED (owner, 12-12: "4 chem channels
+##     allows for the location to be communicated")
+
+The field is a PROTOCOL, not decoration: the 4-channel strength vector
+at every point of earth is an ADDRESS.
+
+- **CHEMOTAXIS**: ants navigate by gradient — sample the field at two
+  offsets, walk toward the rise. FOOD/SCOUT ascent = "go to the
+  communicated food"; ENEMY ascent = "converge on the fight"; HOME
+  descent/ascent = the way back.
+- **SCOUT ADDRESSES**: a scout that discovers a source lays the trail
+  HOME-ward (the route), so the colony can navigate TO the discovery.
+- **Bearing + distance read**: one gradient sample = bearing; the
+  strength vs the scout's reference = distance estimate.
+- The relay law extends every address beyond the layer's own reach.
+- Fallback law: with no gradient (fresh map), stock behavior keeps
+  (known-sources, orders) — the radar augments, never replaces the
+  order grammar.
