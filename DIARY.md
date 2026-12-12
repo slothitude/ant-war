@@ -237,3 +237,29 @@ commits from subdirs without their own repo.
 - **Jam board left**: itch page rewritten (build ant brains · watch them
   war), Qwen-Image cover art (owner's call), itch upload + jam submit
   (owner gate — publish is theirs).
+
+## 2026-12-12 (6) — SLICE C: THE ANTS ARE TANKS (armed + ranged)
+- **Owner directive**: "ants are tanks" (Tanks 3D flavor). Lanes TANK-SIM +
+  TANK-RIG, disjoint files, cross-verified each other's code mid-flight.
+- **Ranged lane (sim)**: Projectile (pure math, straight-line, no RNG —
+  determinism law); soldiers fire within 6 m when out of grip range,
+  12-tick cooldown, per-ant ranged_cooldown_tick (the one ant_state field).
+  Hits flow the EXACT melee damage path (take_damage → _finalize_death →
+  carrion/kill identical). Balance: rifle ≈ 6.7 DPS vs grind 32 DPS —
+  guns soften the approach, mandibles end it. Workers/queens never fire.
+- **Rig lane (presentation)**: blaster-e.glb (scoped rifle, longest in the
+  kit, +Z barrel = no re-basis) at GUN_SCALE 2.0 ≈ 67% of body length,
+  mounted on the head, rides gait sway; toon + ink outline; caste law
+  (soldiers only, _attach_gun returns early otherwise). Tracer pool
+  (capsule, 0.5 m, warm gold) driven from sim.get_projectiles() through
+  the same 2.5D projection ants use; has_method guard keeps it safe
+  pre-sim-lane.
+- **Arena freebie**: BrainSim extends AntSimulation → brain-vs-brain
+  matches now include gunfights, zero runner edits. match_cli wars are
+  armed wars.
+- **Battery**: 14 suites ×2 GREEN (ranged 42 · rig 20 · brain 29 ·
+  match 34 · nnscope 87 · diorama 2402 · camera 25 · intro 12 ·
+  m1 16 · m1sel 17 · m2 83 · m2b_dig 72 · m3_combat 64 · m3b_ai 90).
+  Export rebuilt, smoke ZERO errors.
+- **Deferred (post-jam)**: territorial capture mode, destructible props,
+  enemy AI tiers on the ranged lane.
