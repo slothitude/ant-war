@@ -122,3 +122,30 @@ files, runner, in-game simulator) + the existing diorama/intro/vault
 stack, itch page rewritten around "build ant brains, watch them war".
 Human-playable: watch battles + open brains; agent-playable: drop brain
 files in a folder and run a battle locally.
+
+## 8. TWO MODES (owner, 12-12, FINAL canon — supersedes the split notes
+##    in the soil-diorama spec)
+
+"ok lets be clear there are two modes: ants above ground in a 3d ra2
+style war. below ground is 2.5d cave and the base builder."
+
+1. **ABOVE GROUND — TRUE 3D RA2 WAR**: the real terrain world (200×200
+   heightmap, MegaKit/KayKit scatter, fauna) under the RA2-style RTS
+   camera — box select, control groups, RMB orders, now with GUNS
+   (Slice C). The retired top-down stage is the seed; it returns as
+   SURFACE mode.
+2. **BELOW GROUND — 2.5D CAVE + BASE BUILDER**: the soil-volume cutaway
+   (shipped) IS the base — Fallout Shelter vault building: chambers,
+   granary/brood rooms, the Pandemonium bent-slice tilt and cave-kit
+   dressing land here (Slice A).
+
+**The JOIN (already encoded by the sim)**: sim z≈0 = the surface line,
+sim z<0 = depth. Ants with sim z > −0.2 render ON THE TERRAIN (surface
+mode, real x/z + terrain height, RTS camera); ants with sim z ≤ −0.2
+render in the buried cutaway slice (cutaway camera). Nest mouths are the
+transitions. Boot mode: SURFACE_3D (both stages coexist in one scene;
+the cutaway block is the buried diorama room you descend into).
+
+Jam implication: the 3D surface war is the jam build's headline visual
+(ants with guns on real terrain, RA2-selected); the vault is the base
+under it. Ship both modes in one executable.
