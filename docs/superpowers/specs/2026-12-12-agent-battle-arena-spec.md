@@ -307,3 +307,28 @@ body failed to circulate. The queen's permanent map is its memory.
   scoring, strategy emerging from competition without instruction,
   small nets coordinating hundreds of independent agents — real
   questions, measured in a controlled deterministic world.
+
+## 15. THREE LEVELS OF INTELLIGENCE (owner, 12-13: "the hive is not
+##     an AI sitting above the simulation — the hive is the simulation
+##     behaving intelligently")
+
+- **LEVEL 1 — ANT INTELLIGENCE**: local perception, immediate
+  decisions, movement, combat, carrying, chemical sensing. (Built:
+  the gate-scoring seam.)
+- **LEVEL 2 — CHEMICAL INTELLIGENCE**: distributed memory, gradients,
+  reinforcement, decay, diffusion, relay. (Built: PheromoneField.)
+- **LEVEL 3 — HIVE INTELLIGENCE**: collective adaptation, resource
+  allocation, defense, exploration, construction, strategy — EMERGENT
+  from the interaction of levels 1 and 2, never a commander above.
+- **THE CONSTITUTION (what the NN learns)**: not colony control — the
+  RULES governing how ants respond to their local world: perception
+  weights, deposit rates, relay factors, thresholds, task biases.
+  brain_v1 = rule-modulation parameters + the per-ant scorer. Two
+  constitutions meeting = two different collective behaviors emerging.
+- **THE STOCK AI'S LONG ARC**: ColonyAI currently IS a central
+  commander (a little general above the field) — over time it
+  dissolves into level-2 constitutions (war happens because alarm
+  chem and reinforcement rules say so, not because a bucket says so).
+  The research question this makes real: can a hive develop
+  increasingly sophisticated collective intelligence without ever
+  having a central controller?
