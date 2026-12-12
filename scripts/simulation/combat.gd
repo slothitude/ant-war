@@ -67,6 +67,11 @@ const PROJECTILE_SPEED: float = 12.0
 const PROJECTILE_DAMAGE: float = 4.0
 const FIRE_COOLDOWN_TICKS: int = 12
 
+# SCOUT (chem radar P1): the scout caste polls at RANGED_RANGE x SCOUT_SIGHT_MULT
+# = 18 m — "good vision". Sight only: fire control is untouched (the scout never
+# fires; should_fire still requires a SOLDIER, canon law).
+const SCOUT_SIGHT_MULT: float = 3.0
+
 # Carrion — corpses become food (design 3.2 life cycle); amounts by caste
 const CARRION_WORKER: float = 6.0
 const CARRION_SOLDIER: float = 10.0
@@ -79,12 +84,14 @@ const ENGAGE_BIAS: Dictionary = {
 	AntState.Caste.SOLDIER: 1.5,
 	AntState.Caste.QUEEN: -10.0,  # the queen never duels: she alarms or retreats
 	AntState.Caste.MALE: -0.5,
+	AntState.Caste.SCOUT: -0.5,   # the scout is the radar, not a duelist
 }
 const ALARM_BIAS: Dictionary = {
 	AntState.Caste.WORKER: 1.0,  # workers call the colony in rather than duel
 	AntState.Caste.SOLDIER: 0.0,
 	AntState.Caste.QUEEN: 0.5,
 	AntState.Caste.MALE: 1.0,
+	AntState.Caste.SCOUT: 1.5,   # the scout's job is to call the colony in
 }
 const SPECIES_ENGAGE_BIAS: Dictionary = {
 	AntState.Species.FIRE: 0.2,        # swarm aggression (design sec 2 trait)

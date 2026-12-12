@@ -322,3 +322,29 @@ commits from subdirs without their own repo.
   from the integrated tree.
 - **Deferred to P1 lane**: the chem radar (4 pheromones, relay law,
   scout caste — spec §9, task #9); surface far-shading read.
+
+## 2026-12-12 (9) — P1: THE CHEM RADAR (owner vision, shipped)
+- **The field**: PheromoneField — 4 channels (FOOD/ENEMY/HOME/SCOUT),
+  2 m cells, deposit clamp 10, multiplicative decay (~12 s fade),
+  mass-conserving double-buffered diffusion. NO RNG, NO clock —
+  deterministic.
+- **THE RELAY LAW**: every ant's staggered perception poll reads the
+  field and RE-EMITS sensed chems at 0.15× into its own cell — scent
+  hops ant-to-ant, the radio works.
+- **THE SCOUT**: new caste (enum appended last), 18 m radar sight
+  (RANGED_RANGE × 3), 3×/tick SCOUT deposits, capped at 4 per colony
+  (queen lays every 10 s when food allows). THE SWEEP: an idle scout
+  self-orders its next radial leg (golden-angle bearing, tick-drifted) —
+  scouts never stand; they paint the lines (owner canon "good chem
+  lines").
+- **THE READ**: the field fills the brain seam's food_ph/enemy_ph/
+  home_ph slots + scout_ph — the radar IS the ants' vision input now.
+- **THE VIEW**: NN Simulator gains the chem layer (TAB cycles brain →
+  chem): four ink heat multiples, 32×32 cached samples per second,
+  channel hues (amber/red/green/cyan), field-offline grace.
+- War feed reads scouts as "scout". Batteries: 19 suites GREEN
+  (pheromone 59 + nnscope 138 new checks). Exports rebuilt (win+web),
+  smoke clean.
+- **Deferred**: scout bucket in ColonyAI (stock AI doesn't command
+  scouts yet — the sweep gives them autonomy), chem gradients feeding
+  steering, night mode with the banked HDRI.
