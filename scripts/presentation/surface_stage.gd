@@ -1,0 +1,319 @@
+class_name SurfaceStage
+extends RefCounted
+
+## SURFACE STAGE — the TRUE 3D RA2 surface war builder (spec 2026-12-12 §8,
+## lane SURFACE-3D). Extracted verbatim from world_controller.gd's old
+## top-down else-branch so WorldController stays a thin hybrid boot:
+##
+##   ABOVE GROUND = this stage (terrain 200×200 + MegaKit/KayKit scatter +
+##   fauna + ground collision) under the RTS camera;
+##   BELOW GROUND = the 2.5D cutaway vault (UndergroundView), which the
+##   hybrid boot BURIES below the terrain (CUTAWAY_BURY).
+##
+## The stage builder takes the WorldController (untyped `wc` — class-cache
+## ordering law, same as cutaway/dig_grid) and writes its nodes into the
+## controller's own fields (terrain_mesh, heightmap, ground_collision,
+## directional_light, environment), so the controller's get_height_at and
+## friends keep working unchanged.
+##
+## Also owns the HYBRID LIGHTING LAW: exactly ONE environment + ONE sun +
+## ONE fill serve BOTH stages. The sun keeps UndergroundView's toon-band
+## rotation (-28°, 18°) — the cutaway's ink/turf trick — and lights the
+## terrain's StandardMaterial3D toon equally. The old surface (−45, 30)
+## sun rotation and the buried stage's private env+sun both retire here.
+
+# --- hybrid single-rig consts ----------------------------------------------
+const SUN_ROT := Vector3(-28.0, 18.0, 0.0)   # the cutaway toon-band sun (UndergroundView law)
+const SUN_ENERGY := 1.35
+const FILL_ROT := Vector3(45.0, -30.0, 0.0)  # the old surface fill light
+const FILL_COLOR := Color(0.3, 0.4, 0.5)
+const FILL_ENERGY := 0.5
+const AMBIENT_COLOR := Color(0.80, 0.76, 0.70)  # UndergroundView's ambient — serves the buried room
+const AMBIENT_ENERGY := 0.85
+const SKY_TOP := Color(0.4, 0.5, 0.7)
+const SKY_HORIZON := Color(0.55, 0.6, 0.7)
+const SKY_GROUND_BOTTOM := Color(0.15, 0.12, 0.08)
+const SKY_GROUND_HORIZON := Color(0.3, 0.35, 0.4)
+const SKY_SUN_ANGLE_MAX := 30.0
+const BG_ENERGY := 1.2
+
+
+# ------------------------------------------------------------- terrain ----
+
+## The old world_controller._generate_terrain body, verbatim (GSCL fixes
+## included): heightmap + ArrayMesh heightfield + toon soil material +
+## ground trimesh collision. Fills wc.heightmap for wc.get_height_at.
+static func generate_terrain(wc) -> void:
+	var st = SurfaceTool.new()
+	var arr_mesh = ArrayMesh.new()
+
+	var vertices: Array[Vector3] = []
+	var uvs: Array[Vector2] = []
+	var normals: Array[Vector3] = []
+	var indices: Array[int] = []
+
+	wc.heightmap.resize(wc.terrain_resolution * wc.terrain_resolution)
+
+	# Generate heightmap
+	# GSCL fix 12-11: terrain_size.x / terrain_resolution was int/int = 0 in
+	# GDScript — every vertex sampled noise at (0,0) and the "hills" were a
+	# flat plane. Force float division.
+	var cell_x := float(wc.terrain_size.x) / wc.terrain_resolution
+	var cell_z := float(wc.terrain_size.y) / wc.terrain_resolution
+	for z in range(wc.terrain_resolution):
+		for x in range(wc.terrain_resolution):
+			var wx = (x - wc.terrain_resolution / 2.0) * cell_x
+			var wz = (z - wc.terrain_resolution / 2.0) * cell_z
+
+			# Base terrain
+			var h = wc.noise.get_noise_2d(wx, wz) * 3.0
+
+			# Detail noise
+			wc.noise.frequency = 0.1
+			h += wc.noise.get_noise_2d(wx, wz) * 0.5
+			wc.noise.frequency = 0.02
+
+			# Erosion-like feature
+			var ridge = abs(wc.noise.get_noise_2d(wx * 0.5, wz * 0.5)) * 1.0
+			h += ridge
+
+			wc.heightmap[z * wc.terrain_resolution + x] = h
+
+			vertices.append(Vector3(wx, h, wz))
+			# 12-12 fix: int/int division collapsed every UV to (0,0) — the
+			# whole terrain sampled ONE soil texel (a dark blotch) and went
+			# near-black. Force float division.
+			uvs.append(Vector2(float(x) / wc.terrain_resolution,
+				float(z) / wc.terrain_resolution))
+
+	# Calculate normals — 12-12 fix: proper heightfield normals, central
+	# differences on the heightmap, Y weighted by cell size.
+	normals.resize(vertices.size())
+	for z in range(wc.terrain_resolution):
+		for x in range(wc.terrain_resolution):
+			var idx = z * wc.terrain_resolution + x
+			var xl: float = wc.heightmap[z * wc.terrain_resolution + max(x - 1, 0)]
+			var xr: float = wc.heightmap[z * wc.terrain_resolution + min(x + 1, wc.terrain_resolution - 1)]
+			var zu: float = wc.heightmap[max(z - 1, 0) * wc.terrain_resolution + x]
+			var zd: float = wc.heightmap[min(z + 1, wc.terrain_resolution - 1) * wc.terrain_resolution + x]
+			normals[idx] = Vector3(xl - xr, 2.0 * cell_x, zu - zd).normalized()
+
+	# Generate indices (triangles) — 12-12 fix: Godot front faces are
+	# CLOCKWISE; the old a,c,b winding made every triangle back-facing.
+	for gz in range(wc.terrain_resolution - 1):
+		for gx in range(wc.terrain_resolution - 1):
+			var a = gz * wc.terrain_resolution + gx
+			var b = gz * wc.terrain_resolution + gx + 1
+			var c = (gz + 1) * wc.terrain_resolution + gx
+			var d = (gz + 1) * wc.terrain_resolution + gx + 1
+
+			indices.append(a)
+			indices.append(b)
+			indices.append(c)
+
+			indices.append(b)
+			indices.append(d)
+			indices.append(c)
+
+	# Use integer constants for ArrayMesh (RenderingServer constants not
+	# always exposed)
+	var arrays = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array(vertices)
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array(uvs)
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(normals)
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array(indices)
+	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+	wc.terrain_mesh.mesh = arr_mesh
+	print("[terrain] surfaces=", arr_mesh.get_surface_count(),
+		" aabb=", arr_mesh.get_aabb(),
+		" verts=", vertices.size(), " tris=", indices.size() / 3,
+		" vis=", wc.terrain_mesh.is_visible_in_tree())
+
+	# Apply toon terrain material
+	wc.terrain_mesh.material_override = wc._create_terrain_toon_material()
+
+	# Collision
+	var collision_shape = CollisionShape3D.new()
+	var concave_polygon = ConcavePolygonShape3D.new()
+	# GSCL fix 12-11: ConcavePolygonShape3D takes a flat triangle list
+	var faces = PackedVector3Array()
+	for idx in indices:
+		faces.append(vertices[idx])
+	concave_polygon.set_faces(faces)  # GSCL fix 12-11: 4.7 setter
+	collision_shape.shape = concave_polygon
+	wc.ground_collision.add_child(collision_shape)
+
+
+# ------------------------------------------------------------- scatter ----
+
+## The old world_controller._scatter_nature body, verbatim: MegaKit/KayKit
+## forest-floor dressing via NatureLoader (runtime GLTF, toon + ink).
+static func scatter_nature(wc) -> void:
+	const MK := NatureLoader.MEGAKIT
+	const KK := NatureLoader.KAYKIT
+	var nature_root := Node3D.new()
+	nature_root.name = "Nature"
+	wc.add_child(nature_root)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = wc.seed
+	# (palette, count, h_min, h_max, keep_out_radius)
+	var plan := [
+		[[MK + "CommonTree_2.gltf", MK + "CommonTree_3.gltf",
+			MK + "CommonTree_5.gltf", KK + "Tree_1_A_Color1.gltf",
+			KK + "Tree_2_B_Color1.gltf"], 18, 18.0, 40.0, 22.0],
+		[[MK + "TwistedTree_3.gltf", MK + "TwistedTree_1.gltf"],
+			2, 45.0, 65.0, 38.0],
+		[[MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf"], 5, 22.0, 34.0, 26.0],
+		[[MK + "Bush_Common_Flowers.gltf", MK + "Bush_Common.gltf"],
+			26, 1.6, 3.4, 12.0],
+		[[KK + "Bush_1_A_Color1.gltf", KK + "Bush_2_C_Color1.gltf",
+			KK + "Bush_4_A_Color1.gltf"], 18, 0.9, 2.2, 10.0],
+		[[MK + "Grass_Common_Tall.gltf", MK + "Grass_Wispy_Tall.gltf"],
+			90, 1.4, 3.2, 0.0],
+		[[MK + "Fern_1.gltf"], 8, 2.0, 3.6, 14.0],
+		[[MK + "Mushroom_Common.gltf", MK + "Mushroom_Laetiporus.gltf"],
+			16, 0.5, 1.6, 6.0],
+		[[MK + "Rock_Medium_1.gltf", MK + "Rock_Medium_2.gltf",
+			MK + "Rock_Medium_3.gltf"], 12, 1.2, 3.6, 16.0],
+		[[KK + "Rock_3_A_Color1.gltf", KK + "Rock_3_B_Color1.gltf",
+			KK + "Rock_1_A_Color1.gltf"], 10, 0.8, 2.4, 12.0],
+		[[MK + "Pebble_Round_1.gltf", MK + "Pebble_Round_2.gltf",
+			MK + "Pebble_Round_3.gltf"], 44, 0.3, 0.9, 3.0],
+	]
+	var half := wc.terrain_size.x * 0.5 - 6.0
+	for entry in plan:
+		var pal: Array = entry[0]
+		var count: int = entry[1]
+		var h_min: float = entry[2]
+		var h_max: float = entry[3]
+		var keep_out: float = entry[4]
+		for i in range(count):
+			var path: String = pal[rng.randi_range(0, pal.size() - 1)]
+			var pos := Vector3.ZERO
+			for _try in range(20):
+				pos = Vector3(rng.randf_range(-half, half), 0.0,
+					rng.randf_range(-half, half))
+				if pos.length() >= keep_out:
+					break
+			pos.y = wc.get_height_at(pos)
+			NatureLoader.spawn(nature_root, path, pos,
+				rng.randf_range(h_min, h_max), rng.randf_range(0.0, 360.0))
+
+
+# --------------------------------------------------------------- fauna ----
+
+## Terrain fauna (the old inline FaunaField block): creatures scattered over
+## the heightfield, feet on wc.get_height_at.
+static func add_terrain_fauna(wc) -> void:
+	var fauna := FaunaField.new()
+	fauna.name = "Fauna"
+	wc.add_child(fauna)
+	fauna.setup(func(x: float, z: float) -> float:
+		return wc.get_height_at(Vector3(x, 0.0, z)), wc.seed + 7)
+
+
+# ------------------------------------------------- legacy lighting pair ---
+
+## The old top-down sun (guard retained: the cutaway stage owns env+lights
+## in pure-cutaway mode, and the hybrid boot calls setup_single_rig instead).
+static func setup_lighting(wc) -> void:
+	if wc.CUTAWAY:
+		return
+	wc.directional_light.light_color = Color(1.0, 0.95, 0.85)
+	wc.directional_light.light_energy = 2.5
+	wc.directional_light.light_size = 0.1
+	wc.directional_light.shadow_enabled = true
+	wc.directional_light.directional_shadow_max_distance = 300.0
+	wc.directional_light.shadow_normal_bias = 0.1
+	wc.directional_light.shadow_bias = 0.01
+	wc.directional_light.rotation_degrees = Vector3(-45, 30, 0)
+
+	# Ambient fill light
+	var fill_light = DirectionalLight3D.new()
+	fill_light.light_color = Color(0.3, 0.4, 0.5)
+	fill_light.light_energy = 0.5
+	fill_light.rotation_degrees = Vector3(45, -30, 0)
+	fill_light.shadow_enabled = false
+	wc.add_child(fill_light)
+
+
+## The old top-down sky environment (same guard as setup_lighting).
+static func setup_environment(wc) -> void:
+	if wc.CUTAWAY:
+		return
+	var env = Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky = Sky.new()
+	var sky_mat = ProceduralSkyMaterial.new()  # GSCL fix 12-11: Sky.mode is Godot-3 API
+	sky_mat.sky_top_color = SKY_TOP
+	sky_mat.sky_horizon_color = SKY_HORIZON
+	sky_mat.ground_bottom_color = SKY_GROUND_BOTTOM
+	sky_mat.ground_horizon_color = SKY_GROUND_HORIZON
+	sky_mat.sun_angle_max = SKY_SUN_ANGLE_MAX
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.background_energy_multiplier = BG_ENERGY
+
+	# Fog: XIII look wants crisp ink lines — fog off.
+	env.fog_enabled = false
+
+	wc.environment.environment = env
+
+
+# ------------------------------------------------- hybrid single rig ------
+
+## THE HYBRID LIGHTING LAW (spec 2026-12-12 §8, SURFACE-3D): exactly ONE
+## environment + ONE sun + ONE fill for the whole scene, serving both the
+## terrain war and the buried vault. The sun keeps UndergroundView's
+## (-28°, 18°) toon-band rotation and energy — the cutaway's ink/turf
+## reading depends on it — and the terrain toon bands under it equally.
+## The environment is the surface sky (the RA2 headline needs horizon +
+## sun disc) carrying the cutaway's warm ambient color, so the buried room
+## keeps its ambient wash. The buried stage's private env+sun are stripped
+## by the controller (_strip_stage_rig) before this runs.
+static func setup_single_rig(wc) -> void:
+	if wc.directional_light == null:
+		wc.directional_light = DirectionalLight3D.new()
+		wc.directional_light.name = "DirectionalLight"
+		wc.add_child(wc.directional_light)
+	var sun: DirectionalLight3D = wc.directional_light
+	sun.rotation_degrees = SUN_ROT
+	sun.light_energy = SUN_ENERGY
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 300.0
+	sun.shadow_normal_bias = 0.1
+	sun.shadow_bias = 0.01
+	sun.visible = true
+
+	# One ambient fill (direction-only lights are global; it serves both
+	# stages wherever the camera looks).
+	var fill_light = DirectionalLight3D.new()
+	fill_light.light_color = FILL_COLOR
+	fill_light.light_energy = FILL_ENERGY
+	fill_light.rotation_degrees = FILL_ROT
+	fill_light.shadow_enabled = false
+	wc.add_child(fill_light)
+
+	if wc.environment == null:
+		wc.environment = WorldEnvironment.new()
+		wc.environment.name = "WorldEnvironment"
+		wc.add_child(wc.environment)
+	var env = Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky = Sky.new()
+	var sky_mat = ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = SKY_TOP
+	sky_mat.sky_horizon_color = SKY_HORIZON
+	sky_mat.ground_bottom_color = SKY_GROUND_BOTTOM
+	sky_mat.ground_horizon_color = SKY_GROUND_HORIZON
+	sky_mat.sun_angle_max = SKY_SUN_ANGLE_MAX
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.background_energy_multiplier = BG_ENERGY
+	env.fog_enabled = false
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = AMBIENT_COLOR
+	env.ambient_light_energy = AMBIENT_ENERGY
+	wc.environment.environment = env

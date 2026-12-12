@@ -9,10 +9,57 @@ class_name WorldController
 ## true the world IS the cutaway: DigGrid + UndergroundView stage, side-on
 ## CutawayCamera, sim plane reinterpreted (sim z≈0 = the surface line).
 ## The old top-down path stays reachable by flipping the flag.
+##
+## 12-12 FINAL CANON (spec §8, lane SURFACE-3D): TWO MODES in one
+## executable. SURFACE_3D boots BOTH stages — ABOVE GROUND the TRUE 3D
+## RA2-style war on the real terrain (SurfaceStage: heightfield, scatter,
+## fauna, RTS camera); BELOW GROUND the 2.5D cutaway vault, repositioned
+## BELOW the terrain (CUTAWAY_BURY) as the buried base you descend into.
+## THE JOIN is the sim's own encoding: sim z≈0 = the surface line, sim
+## z<0 = depth. THE PER-ANT MODE SPLIT (SURFACE_Z_EPS): sim z > −0.2 → the
+## ant renders ON THE TERRAIN (world x = sim x + CUTAWAY_X_OFF — the same
+## frame the vault's grid uses, so nest mouths sit under their mounds —
+## with terrain height under the RTS camera); sim z ≤ −0.2 → the ant
+## renders INSIDE the buried block (depth maps DOWN below the bury
+## offset). ALL projections funnel through _project_ant_position so ants,
+## the selection ring, food markers and tracers can never drift apart.
 
+const SURFACE_3D := true
 const CUTAWAY := true
 const CUTAWAY_VIEW_Z := 1.2      # ants float just in front of the soil faces
 const CUTAWAY_X_OFF := 32.0      # sim x∈[-32,32] maps to grid x∈[0,64]
+
+# The bury law (hybrid boot): the whole cutaway stage is one Node3D whose
+# internals build from cell_to_world LOCALS (verified — no global coords),
+# so positioning the node buries everything inside it. x/z stay 0 so the
+# vault's grid frame (world x 0..64) sits directly under its own strip of
+# terrain: sim x → world x = sim x + CUTAWAY_X_OFF in BOTH modes.
+# y −40 clears the terrain height range (roughly −3.5..+4.5) by ~35 m.
+const CUTAWAY_BURY := Vector3(0.0, -40.0, 0.0)
+
+# The per-ant mode split: sim z above this line = surface (terrain view
+# under the RTS camera), at/below it = underground (the buried vault).
+const SURFACE_Z_EPS := -0.2
+
+# Boot spawn bands (hybrid law): the war starts above ground — loose ants
+# and seed food spawn within the surface band so every opening entity is
+# visible on the terrain. Nest mouths are the transitions downward.
+const SURFACE_SPAWN_Z := Vector2(-0.15, 0.15)
+
+# Hybrid colony mounds ride the TERRAIN at the nest columns (the pure-
+# cutaway mounds ride the buried turf line instead — YARD dressing).
+const SURFACE_MOUND_Z := 0.0
+
+# G toggle + selection-follow camera law (hybrid boot): the RTS camera
+# boots CURRENT (the surface war); G swaps surface↔underground, and
+# selecting an ant whose mode differs from the current view follows it.
+const SURFACE_TO_UG := true
+
+# The extracted surface builder (spec §8): the old top-down else-branch
+# lives in scripts/presentation/surface_stage.gd; these call sites stay
+# thin delegates. Preload (not the global class name) per the class-cache
+# ordering law.
+const SurfaceStageScript := preload("res://scripts/presentation/surface_stage.gd")
 
 # --- Surface diorama (spec 2026-12-12 §5, lane YARD) -------------------------
 const DIORAMA_FRONT_Z := 0.6        # grass strip's nearest edge (camera side of the face plane)
@@ -153,16 +200,15 @@ func _initialize() -> void:
     noise.fractal_lacunarity = 2.0
     noise.fractal_gain = 0.5
     
-    if CUTAWAY:
+    if SURFACE_3D:
+        # FINAL CANON (spec §8): both stages in one executable.
+        _boot_hybrid()
+    elif CUTAWAY:
         _setup_cutaway()
     else:
         _generate_terrain()
         _scatter_nature()
-        var fauna := FaunaField.new()
-        fauna.name = "Fauna"
-        add_child(fauna)
-        fauna.setup(func(x: float, z: float) -> float:
-            return get_height_at(Vector3(x, 0.0, z)), seed + 7)
+        _add_terrain_fauna()
         _setup_lighting()
         _setup_environment()
     _load_ant_scene()
@@ -209,223 +255,91 @@ func _connect_signals() -> void:
 
 func _setup_camera_bounds() -> void:
     rts_camera.set_bounds(Rect2(-terrain_size.x / 2.0, -terrain_size.y / 2.0, terrain_size.x, terrain_size.y))
-    rts_camera.focus_on(Vector3.ZERO, true)
+    # Hybrid boot: the colony strip occupies world x 0..64 (sim x + 32), so
+    # the opening RTS view centres on it; the legacy boot centres on origin.
+    rts_camera.focus_on(Vector3(CUTAWAY_X_OFF if SURFACE_3D else 0.0, 0.0, 0.0), true)
+
+# ------------------------------------------------- hybrid boot (spec §8) --
+
+## SURFACE_3D boot: the surface war (old top-down stage, RTS camera current)
+## PLUS the cutaway vault buried below the terrain, under ONE lighting rig.
+func _boot_hybrid() -> void:
+    _generate_terrain()
+    _scatter_nature()
+    _add_terrain_fauna()
+    _setup_cutaway()          # buried cutaway + strip of its stage rig
+    _setup_single_rig()       # ONE env + ONE sun + ONE fill for both stages
+    _build_surface_dressing() # terrain mounds + world-space marker/tracer roots
+
+## Extracted surface-stage pieces (scripts/presentation/surface_stage.gd).
+func _add_terrain_fauna() -> void:
+    SurfaceStageScript.add_terrain_fauna(self)
+
+## The single-rig law: the hybrid scene's only environment + sun + fill.
+func _setup_single_rig() -> void:
+    SurfaceStageScript.setup_single_rig(self)
+
+## ONE-RIG LAW cleanup: the buried UndergroundView built its own env + sun
+## (pure-cutaway exclusivity); in hybrid mode the single rig replaces them,
+## so the stage's private lights are retired here.
+func _strip_stage_rig(stage: Node) -> void:
+    for child in stage.get_children():
+        if child is WorldEnvironment or child is DirectionalLight3D:
+            child.queue_free()
+
+## Hybrid surface dressing: the YARD lane's grass plane / prop bands /
+## diorama fauna are retired here (they dressed the cutaway's turf line for
+## the side camera; the terrain + scatter dress the real surface now). What
+## remains: the two colony mounds ON THE TERRAIN at the nest columns, plus
+## the world-space roots the food markers and tracers hang from.
+func _build_surface_dressing() -> void:
+    if not SURFACE_3D:
+        return
+    if _diorama_root == null:
+        _diorama_root = Node3D.new()
+        _diorama_root.name = "SurfaceDressing"
+        add_child(_diorama_root)
+    _tracer_root = _diorama_root
+    _build_terrain_mound(MOUND_PLAYER_COL, "ColonyMoundPlayer")
+    _build_terrain_mound(MOUND_ENEMY_COL, "ColonyMoundEnemy")
+
+## A colony mound on the TERRAIN at the nest column. Grid col → world x is
+## the join's shared frame: col * CELL + CUTAWAY_BURY.x (= sim x + 32), so
+## each mound sits directly ABOVE its buried nest mouth.
+func _build_terrain_mound(col: int, mound_name: String) -> void:
+    var cell: float = _dig_script.CELL
+    var x: float = col * cell + CUTAWAY_BURY.x
+    var mi := _mound_mesh_instance(mound_name)
+    _diorama_root.add_child(mi)
+    mi.position = Vector3(x, get_height_at(Vector3(x, 0.0, SURFACE_MOUND_Z)),
+        SURFACE_MOUND_Z)
+
+## Shared mound geometry (same blob law as _build_one_mound: unit sphere
+## squashed by MOUND_R/MOUND_H, spoil albedo, ink outline).
+func _mound_mesh_instance(mound_name: String) -> MeshInstance3D:
+    var mi := MeshInstance3D.new()
+    mi.name = mound_name
+    var sm := SphereMesh.new()
+    sm.radius = 1.0
+    sm.height = 2.0
+    sm.radial_segments = 20
+    sm.rings = 10
+    mi.mesh = sm
+    mi.material_override = _flat_toon_material(MOUND_ALBEDO)
+    NatureLoader.add_outline(mi, 0.02)
+    return mi
 
 func _generate_terrain() -> void:
-    var st = SurfaceTool.new()
-    var arr_mesh = ArrayMesh.new()
-    
-    var vertices: Array[Vector3] = []
-    var uvs: Array[Vector2] = []
-    var normals: Array[Vector3] = []
-    var indices: Array[int] = []
-    
-    heightmap.resize(terrain_resolution * terrain_resolution)
-    
-    # Generate heightmap
-    # GSCL fix 12-11: terrain_size.x / terrain_resolution was int/int = 0 in
-    # GDScript — every vertex sampled noise at (0,0) and the "hills" were a
-    # flat plane. Force float division.
-    var cell_x := float(terrain_size.x) / terrain_resolution
-    var cell_z := float(terrain_size.y) / terrain_resolution
-    for z in range(terrain_resolution):
-        for x in range(terrain_resolution):
-            var wx = (x - terrain_resolution / 2.0) * cell_x
-            var wz = (z - terrain_resolution / 2.0) * cell_z
-            
-            # Base terrain
-            var h = noise.get_noise_2d(wx, wz) * 3.0
-            
-            # Detail noise
-            noise.frequency = 0.1
-            h += noise.get_noise_2d(wx, wz) * 0.5
-            noise.frequency = 0.02
-            
-            # Erosion-like feature
-            var ridge = abs(noise.get_noise_2d(wx * 0.5, wz * 0.5)) * 1.0
-            h += ridge
-            
-            heightmap[z * terrain_resolution + x] = h
-            
-            vertices.append(Vector3(wx, h, wz))
-            # 12-12 fix: int/int division collapsed every UV to (0,0) — the
-            # whole terrain sampled ONE soil texel (a dark blotch) and went
-            # near-black. Force float division.
-            uvs.append(Vector2(float(x) / terrain_resolution, float(z) / terrain_resolution))
-    
-    # Calculate normals — 12-12 fix: the old loop crossed edge vectors WITH
-    # axis vectors, producing horizontal normals → NdotL ≈ 0 → the whole
-    # terrain rode shadow_tint (near-black). Proper heightfield normals:
-    # central differences on the heightmap, Y weighted by cell size.
-    normals.resize(vertices.size())
-    for z in range(terrain_resolution):
-        for x in range(terrain_resolution):
-            var idx = z * terrain_resolution + x
-            var xl = heightmap[z * terrain_resolution + max(x - 1, 0)]
-            var xr = heightmap[z * terrain_resolution + min(x + 1, terrain_resolution - 1)]
-            var zu = heightmap[max(z - 1, 0) * terrain_resolution + x]
-            var zd = heightmap[min(z + 1, terrain_resolution - 1) * terrain_resolution + x]
-            normals[idx] = Vector3(xl - xr, 2.0 * cell_x, zu - zd).normalized()
-    
-    # Generate indices (triangles) — 12-12 fix: Godot front faces are
-    # CLOCKWISE; the old a,c,b winding made every triangle back-facing and
-    # the whole terrain was silently backface-culled (we saw the sky's
-    # ground half and read it as "black terrain").
-    for gz in range(terrain_resolution - 1):
-        for gx in range(terrain_resolution - 1):
-            var a = gz * terrain_resolution + gx
-            var b = gz * terrain_resolution + gx + 1
-            var c = (gz + 1) * terrain_resolution + gx
-            var d = (gz + 1) * terrain_resolution + gx + 1
-
-            indices.append(a)
-            indices.append(b)
-            indices.append(c)
-
-            indices.append(b)
-            indices.append(d)
-            indices.append(c)
-    
-    # Use RenderingServer constants for ArrayMesh
-    # Use integer constants for ArrayMesh (RenderingServer constants not always exposed)
-    const PRIMITIVES_TRIANGLES = 3
-    const ARRAY_VERTEX = 0
-    const ARRAY_TEX_UV = 2
-    const ARRAY_NORMAL = 3
-    const ARRAY_INDEX = 9
-    
-    # GSCL fix 12-11: SurfaceTool methods do not exist on ArrayMesh —
-    # build from packed arrays via add_surface_from_arrays instead.
-    var arrays = []
-    arrays.resize(Mesh.ARRAY_MAX)
-    arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array(vertices)
-    arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array(uvs)
-    arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(normals)
-    arrays[Mesh.ARRAY_INDEX] = PackedInt32Array(indices)
-    arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-
-    terrain_mesh.mesh = arr_mesh
-    print("[terrain] surfaces=", arr_mesh.get_surface_count(),
-        " aabb=", arr_mesh.get_aabb(),
-        " verts=", vertices.size(), " tris=", indices.size() / 3,
-        " vis=", terrain_mesh.is_visible_in_tree())
-    
-    # Apply toon terrain material
-    terrain_mesh.material_override = _create_terrain_toon_material()
-    
-    # Collision
-    var collision_shape = CollisionShape3D.new()
-    var concave_polygon = ConcavePolygonShape3D.new()
-    # GSCL fix 12-11: ConcavePolygonShape3D takes a flat triangle list
-    var faces = PackedVector3Array()
-    for idx in indices:
-        faces.append(vertices[idx])
-    concave_polygon.set_faces(faces)  # GSCL fix 12-11: 4.7 setter
-    collision_shape.shape = concave_polygon
-    ground_collision.add_child(collision_shape)
+    SurfaceStageScript.generate_terrain(self)
 
 func _setup_lighting() -> void:
-    # Env consolidation (spec §5): the cutaway stage (UndergroundView) owns
-    # env + lights. Guarded here too so these can never run in cutaway mode.
-    if CUTAWAY:
-        return
-    directional_light.light_color = Color(1.0, 0.95, 0.85)
-    directional_light.light_energy = 2.5
-    directional_light.light_size = 0.1
-    directional_light.shadow_enabled = true
-    directional_light.directional_shadow_max_distance = 300.0
-    directional_light.shadow_normal_bias = 0.1
-    directional_light.shadow_bias = 0.01
-    directional_light.rotation_degrees = Vector3(-45, 30, 0)
-    
-    # Ambient fill light
-    var fill_light = DirectionalLight3D.new()
-    fill_light.light_color = Color(0.3, 0.4, 0.5)
-    fill_light.light_energy = 0.5
-    fill_light.rotation_degrees = Vector3(45, -30, 0)
-    fill_light.shadow_enabled = false
-    add_child(fill_light)
+    SurfaceStageScript.setup_lighting(self)
 
 func _setup_environment() -> void:
-    # Env consolidation (spec §5): the controller's duplicate environment is
-    # retired in cutaway mode — UndergroundView's WorldEnvironment applies.
-    if CUTAWAY:
-        return
-    var env = Environment.new()
-    env.background_mode = Environment.BG_SKY
-    var sky = Sky.new()
-    var sky_mat = ProceduralSkyMaterial.new()  # GSCL fix 12-11: Sky.mode is Godot-3 API
-    sky_mat.sky_top_color = Color(0.4, 0.5, 0.7)
-    sky_mat.sky_horizon_color = Color(0.55, 0.6, 0.7)
-    sky_mat.ground_bottom_color = Color(0.15, 0.12, 0.08)
-    sky_mat.ground_horizon_color = Color(0.3, 0.35, 0.4)
-    sky_mat.sun_angle_max = 30.0
-    sky.sky_material = sky_mat
-    env.sky = sky
-    env.background_energy_multiplier = 1.2
-    
-    # Fog: XIII look wants crisp ink lines — fog off (was 50-200m depth fog
-    # that turned the whole battlefield into grey mush from game camera).
-    env.fog_enabled = false
-    
-    # Ambient occlusion — SSAO removed from Environment in Godot 4.7
-    # (screen-space effects now live in the renderer settings); skipped.
-    
-    environment.environment = env
+    SurfaceStageScript.setup_environment(self)
 
 func _scatter_nature() -> void:
-    # XIII pass 12-12: real forest-floor dressing via NatureLoader (runtime
-    # GLTF, toon + ink outlines applied per template). Sizes are heights in
-    # metres; keep-out clears the colony's centre staging ground.
-    const MK := NatureLoader.MEGAKIT
-    const KK := NatureLoader.KAYKIT
-    var nature_root := Node3D.new()
-    nature_root.name = "Nature"
-    add_child(nature_root)
-    var rng := RandomNumberGenerator.new()
-    rng.seed = seed
-    # (palette, count, h_min, h_max, keep_out_radius)
-    var plan := [
-        [[MK + "CommonTree_2.gltf", MK + "CommonTree_3.gltf",
-            MK + "CommonTree_5.gltf", KK + "Tree_1_A_Color1.gltf",
-            KK + "Tree_2_B_Color1.gltf"], 18, 18.0, 40.0, 22.0],
-        [[MK + "TwistedTree_3.gltf", MK + "TwistedTree_1.gltf"],
-            2, 45.0, 65.0, 38.0],
-        [[MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf"], 5, 22.0, 34.0, 26.0],
-        [[MK + "Bush_Common_Flowers.gltf", MK + "Bush_Common.gltf"],
-            26, 1.6, 3.4, 12.0],
-        [[KK + "Bush_1_A_Color1.gltf", KK + "Bush_2_C_Color1.gltf",
-            KK + "Bush_4_A_Color1.gltf"], 18, 0.9, 2.2, 10.0],
-        [[MK + "Grass_Common_Tall.gltf", MK + "Grass_Wispy_Tall.gltf"],
-            90, 1.4, 3.2, 0.0],
-        [[MK + "Fern_1.gltf"], 8, 2.0, 3.6, 14.0],
-        [[MK + "Mushroom_Common.gltf", MK + "Mushroom_Laetiporus.gltf"],
-            16, 0.5, 1.6, 6.0],
-        [[MK + "Rock_Medium_1.gltf", MK + "Rock_Medium_2.gltf",
-            MK + "Rock_Medium_3.gltf"], 12, 1.2, 3.6, 16.0],
-        [[KK + "Rock_3_A_Color1.gltf", KK + "Rock_3_B_Color1.gltf",
-            KK + "Rock_1_A_Color1.gltf"], 10, 0.8, 2.4, 12.0],
-        [[MK + "Pebble_Round_1.gltf", MK + "Pebble_Round_2.gltf",
-            MK + "Pebble_Round_3.gltf"], 44, 0.3, 0.9, 3.0],
-    ]
-    var half := terrain_size.x * 0.5 - 6.0
-    for entry in plan:
-        var pal: Array = entry[0]
-        var count: int = entry[1]
-        var h_min: float = entry[2]
-        var h_max: float = entry[3]
-        var keep_out: float = entry[4]
-        for i in range(count):
-            var path: String = pal[rng.randi_range(0, pal.size() - 1)]
-            var pos := Vector3.ZERO
-            for _try in range(20):
-                pos = Vector3(rng.randf_range(-half, half), 0.0,
-                    rng.randf_range(-half, half))
-                if pos.length() >= keep_out:
-                    break
-            pos.y = get_height_at(pos)
-            NatureLoader.spawn(nature_root, path, pos,
-                rng.randf_range(h_min, h_max), rng.randf_range(0.0, 360.0))
+    SurfaceStageScript.scatter_nature(self)
 
 func _setup_cutaway() -> void:
     # The world IS the cutaway (§3.1.1). DigGrid is the soil authority;
@@ -458,7 +372,20 @@ func _setup_cutaway() -> void:
     add_child(cutaway)
     cutaway.setup(dig_grid)
 
+    if SURFACE_3D:
+        # THE BURY LAW (hybrid boot, spec §8): the whole cutaway stage is
+        # one Node3D and everything inside builds from cell_to_world LOCALS
+        # (ink, grass/mound multimeshes, soil faces, props — verified), so
+        # positioning the node buries the entire vault without touching its
+        # internals. x/z stay 0 → the vault's grid frame (world x 0..64)
+        # sits directly under its own strip of terrain; y −40 clears the
+        # terrain height range by ~35 m.
+        cutaway.position = CUTAWAY_BURY
+        # ONE-RIG LAW: the stage's private env + sun retire; the single
+        # hybrid rig (SurfaceStage.setup_single_rig) replaces them.
+        _strip_stage_rig(cutaway)
     # Picking box: rays from the side camera hit this instead of terrain.
+    # Buried with the stage in hybrid mode (same +CUTAWAY_BURY shift).
     cut_picker = StaticBody3D.new()
     cut_picker.name = "CutPicker"
     var shape := CollisionShape3D.new()
@@ -466,29 +393,42 @@ func _setup_cutaway() -> void:
     box.size = Vector3(64.0, 38.0, 2.0)
     shape.shape = box
     cut_picker.add_child(shape)
-    cut_picker.position = Vector3(32.0, -15.0, 0.0)
+    cut_picker.position = Vector3(32.0, -15.0, 0.0) + CUTAWAY_BURY
     add_child(cut_picker)
 
-    # Retire the orbit rig; the side-on ortho camera takes the viewport.
-    if rts_camera:
-        rts_camera.process_mode = Node.PROCESS_MODE_DISABLED
-        var pivot := rts_camera.get_parent()
-        if pivot and pivot != self:
-            pivot.process_mode = Node.PROCESS_MODE_DISABLED
-    cut_cam = CutawayCamera.new()
-    cut_cam.name = "CutawayCamera"
-    add_child(cut_cam)
-    cut_cam.make_current()
+    if SURFACE_3D:
+        # CAMERA RULES (hybrid): the RTS rig stays alive and boots CURRENT
+        # (the surface war); the side-on camera rides INSIDE the buried
+        # block, so its cutaway-space rig coords (focus/dist) keep meaning
+        # what they always did — world = bury + local.
+        cut_cam = CutawayCamera.new()
+        cut_cam.name = "CutawayCamera"
+        cutaway.add_child(cut_cam)
+        if rts_camera:
+            rts_camera.make_current()
+    else:
+        # Retire the orbit rig; the side-on ortho camera takes the viewport.
+        if rts_camera:
+            rts_camera.process_mode = Node.PROCESS_MODE_DISABLED
+            var pivot := rts_camera.get_parent()
+            if pivot and pivot != self:
+                pivot.process_mode = Node.PROCESS_MODE_DISABLED
+        cut_cam = CutawayCamera.new()
+        cut_cam.name = "CutawayCamera"
+        add_child(cut_cam)
+        cut_cam.make_current()
 
-    # Spec §5 retired list: the controller's own sun is a "third light" in
-    # cutaway mode — UndergroundView owns env + lights, so the injected
-    # DirectionalLight goes dark here (top-down keeps it).
-    if directional_light:
-        directional_light.visible = false
+        # Spec §5 retired list: the controller's own sun is a "third light"
+        # in pure-cutaway mode — UndergroundView owns env + lights, so the
+        # injected DirectionalLight goes dark here (hybrid keeps it: it IS
+        # the single rig's sun).
+        if directional_light:
+            directional_light.visible = false
 
-    # Dress the surface diorama: grass strip, prop bands, mounds, food
-    # markers, fauna (all cutaway-only).
-    _build_diorama_surface()
+        # Dress the surface diorama: grass strip, prop bands, mounds, food
+        # markers, fauna (all cutaway-only; the hybrid dressing is
+        # _build_surface_dressing in the boot order instead).
+        _build_diorama_surface()
 
     # NN Simulator (spec §5, lane SCOPE): created with the cutaway stage; it
     # reads the live selection through the controller's own _get_selected_ants,
@@ -688,19 +628,10 @@ func _build_colony_mounds() -> void:
 func _build_one_mound(col: int, mound_name: String) -> void:
     var cell: float = _dig_script.CELL
     var x: float = col * cell
-    var mi := MeshInstance3D.new()
-    mi.name = mound_name
-    var sm := SphereMesh.new()
-    sm.radius = 1.0
-    sm.height = 2.0
-    sm.radial_segments = 20
-    sm.rings = 10
-    mi.mesh = sm
-    mi.material_override = _flat_toon_material(MOUND_ALBEDO)
+    var mi := _mound_mesh_instance(mound_name)
     _diorama_root.add_child(mi)
     mi.position = Vector3(x, _diorama_ground_y(x, MOUND_Z), MOUND_Z)
     mi.scale = Vector3(MOUND_R, MOUND_H, MOUND_R)
-    NatureLoader.add_outline(mi, 0.02)
 
 func _flat_toon_material(col: Color) -> StandardMaterial3D:
     var mat := StandardMaterial3D.new()
@@ -732,10 +663,11 @@ func _refresh_food_markers(delta: float) -> void:
             _food_markers[id].queue_free()
             _food_markers.erase(id)
 
-## Sim food position → the same projection ants get, at FOOD_Z.
+## Sim food position → the same funnel projection ants get (mode split
+## included): surface food rides the terrain, underground food rides the
+## buried block's ant plane.
 func _project_food_position(source: FoodSource) -> Vector3:
-    return Vector3(source.position.x + CUTAWAY_X_OFF,
-        cutaway_surface_y(source.position.x), FOOD_Z)
+    return _project_ant_position(source.position)
 
 func _make_food_marker() -> MeshInstance3D:
     if _food_marker_mesh == null:
@@ -967,9 +899,11 @@ func _spawn_initial_ants() -> void:
     var world_rng := RandomNumberGenerator.new()
     world_rng.seed = seed + 3
     for i in range(12):
-        # Food along the surface line, sim plane z≈0 (the cutaway reading).
+        # Food along the surface line, sim plane z≈0 — hybrid law: within
+        # the SURFACE band so every opening source reads on the terrain
+        # (the nest mouths are the transitions downward, not the food).
         var src := Vector3(world_rng.randf_range(-28.0, 28.0), 0.0,
-            world_rng.randf_range(-1.0, 1.0))
+            world_rng.randf_range(SURFACE_SPAWN_Z.x, SURFACE_SPAWN_Z.y))
         simulation.add_food_source(src, world_rng.randf_range(40, 120), "seed")
 
     var species_list = [AntState.Species.FIRE, AntState.Species.CARPENTER, AntState.Species.LEAF_CUTTER, AntState.Species.ARMY]
@@ -978,7 +912,10 @@ func _spawn_initial_ants() -> void:
     for i in range(initial_ant_count):
         var species = species_list[randi() % species_list.size()]
         var caste = caste_list[randi() % caste_list.size()]
-        var pos = Vector3(randf_range(-26.0, 26.0), 0, randf_range(-1.5, 1.5))
+        # Hybrid law: loose ants spawn within the SURFACE band — the war
+        # starts above ground.
+        var pos = Vector3(randf_range(-26.0, 26.0), 0,
+            randf_range(SURFACE_SPAWN_Z.x, SURFACE_SPAWN_Z.y))
         simulation.spawn_ant(species, caste, pos, 1)
         if i % 3 == 0:
             simulation.order_forage(i)
@@ -1025,17 +962,104 @@ func _process(delta: float) -> void:
     _refresh_food_markers(delta)
     _refresh_tracers(delta)
     _check_match_result(delta)
+    _refresh_view_hint()
 
-## THE ant projection (spec §6): sim (x, z≈0) → cutaway plane. x maps to grid
-## coords; y rides the stepped surface line; underground ants (z<0) map to
-## -z depth. ONE helper so ant visuals and the selection ring can never drift
-## apart (the ring used to float ~32 m off in raw sim coords).
+## THE ant projection — the JOIN funnel (spec §6 + §8). ONE helper so ant
+## visuals, the selection ring, food markers and tracers can never drift
+## apart. Routes by the PER-ANT MODE SPLIT on sim z:
+##   sim z > SURFACE_Z_EPS  → SURFACE ant: rides the real terrain under the
+##     RTS camera. World x = sim x + CUTAWAY_X_OFF — the SAME frame the
+##     buried vault's grid uses, so a nest mouth sits directly under its
+##     mound — with world z = sim z and terrain height under it. (The +32
+##     shift is pinned by tests/test_rig.gd:167; raw sim coords were the
+##     pre-hybrid top-down law only.)
+##   sim z <= SURFACE_Z_EPS → UNDERGROUND ant: INSIDE the buried block —
+##     world = CUTAWAY_BURY + local, where local y is DEPTH below the
+##     block's surface line (sim z is negative downward, so local y = sim
+##     z; rows descend at negative local y, dig_grid cell law). The old
+##     −sim.z branch rendered depth UPWARD — dead code (the sim's
+##     _task_dig is a placeholder; no ant ever reached z<−0.2 shipped) and
+##     sign-inverted; the buried block makes the sign observable.
+## In pure-cutaway mode (SURFACE_3D false) the shipped projection law is
+## kept untouched. In legacy top-down mode (CUTAWAY false) sim == world.
 func _project_ant_position(ant_pos: Vector3) -> Vector3:
-    var vx: float = ant_pos.x + CUTAWAY_X_OFF
-    var vy: float = cutaway_surface_y(ant_pos.x) if cutaway else 0.0
-    if ant_pos.z < -0.2:
-        vy = -ant_pos.z   # underground depth
-    return Vector3(vx, vy, CUTAWAY_VIEW_Z)
+    if not CUTAWAY:
+        return ant_pos   # legacy top-down: the sim plane IS the world plane
+    if _is_underground_point(ant_pos):
+        if SURFACE_3D:
+            return Vector3(
+                ant_pos.x + CUTAWAY_X_OFF + CUTAWAY_BURY.x,
+                CUTAWAY_BURY.y + ant_pos.z,
+                CUTAWAY_VIEW_Z + CUTAWAY_BURY.z)
+        return Vector3(ant_pos.x + CUTAWAY_X_OFF, -ant_pos.z, CUTAWAY_VIEW_Z)
+    if SURFACE_3D:
+        var wx: float = ant_pos.x + CUTAWAY_X_OFF
+        return Vector3(wx, _terrain_height(wx, ant_pos.z), ant_pos.z)
+    return Vector3(ant_pos.x + CUTAWAY_X_OFF,
+        cutaway_surface_y(ant_pos.x) if cutaway else 0.0, CUTAWAY_VIEW_Z)
+
+## THE MODE SPLIT: sim z at/below the surface line's tolerance is depth.
+func _is_underground_point(sim_pos: Vector3) -> bool:
+    return sim_pos.z <= SURFACE_Z_EPS
+
+## Terrain height at world (x, z); 0.0 before the terrain exists (a bare
+## controller — headless tests build projection math off a fresh instance,
+## and test_rig's tracer gate rides this path).
+func _terrain_height(wx: float, wz: float) -> float:
+    if heightmap.is_empty():
+        return 0.0
+    return get_height_at(Vector3(wx, 0.0, wz))
+
+# ---------------------------------------------------- hybrid camera law ---
+
+## True when the viewport's current camera is the buried side-on rig.
+func _view_is_underground() -> bool:
+    var cam := get_viewport().get_camera_3d()
+    return cam != null and cam == cut_cam
+
+## G toggle (hybrid law): swap the current camera between the surface RTS
+## rig and the buried cutaway rig. The hint line refreshes via _process.
+func _toggle_view_camera() -> void:
+    if not SURFACE_TO_UG:
+        return
+    if _view_is_underground():
+        if rts_camera:
+            rts_camera.make_current()
+    elif cut_cam:
+        cut_cam.make_current()
+
+## Follow your ants (hybrid law): when the first selected ant's mode
+## differs from the current camera's mode, switch views.
+func _maybe_follow_selection_view() -> void:
+    if not SURFACE_3D or selected_ants.is_empty():
+        return
+    var ant = simulation.get_ant(selected_ants[0])
+    if ant == null or not ant.is_alive:
+        return
+    if _is_underground_point(ant.position) != _view_is_underground():
+        _toggle_view_camera()
+
+## HUD hint line (bottom-right): gains the G toggle + current view. The HUD
+## builds its HintStrip label with fixed text and no setter, so the
+## controller rewrites the label through the "game_hud" group (read-only
+## node access — hud.gd is untouched). Runs on view change only.
+var _hint_view := ""
+func _refresh_view_hint() -> void:
+    if not SURFACE_3D:
+        return
+    var view := "underground" if _view_is_underground() else "surface"
+    if view == _hint_view:
+        return
+    _hint_view = view
+    var hud = get_tree().get_first_node_in_group("game_hud")
+    if hud == null:
+        return
+    var strip: Node = hud.find_child("HintStrip", true, false)
+    if strip == null:
+        return
+    for child in strip.get_children():
+        if child is Label:
+            child.text = "LMB select · RMB move · drag = box select · G = surface/underground (now: %s)" % view
 
 func _input(event: InputEvent) -> void:
     # Handle selection, box-select drag, orders, control groups
@@ -1062,13 +1086,20 @@ func _input(event: InputEvent) -> void:
         _drag_band.size = rect.size
         _drag_band.visible = true
     elif event is InputEventKey and event.pressed and not event.echo:
+        if SURFACE_3D and event.keycode == KEY_G:
+            _toggle_view_camera()   # hybrid law: surface ↔ underground
         _handle_control_group_key(event.keycode)
 
 const DIORAMA_PICK_NORMAL := Vector3(0, 0, 1)
 
 func _handle_box_select(a: Vector2, b: Vector2) -> void:
-    # Every living ant whose screen projection falls in the drag rect.
-    if CUTAWAY:
+    # Every living ant whose screen projection falls in the drag rect,
+    # routed by VIEW in hybrid mode: the buried side-on camera selects in
+    # the vault (the cutaway path), the RTS camera selects on the terrain.
+    if CUTAWAY and not SURFACE_3D:
+        _handle_box_select_cutaway(a, b)
+        return
+    if SURFACE_3D and _view_is_underground():
         _handle_box_select_cutaway(a, b)
         return
     if not rts_camera:
@@ -1079,7 +1110,12 @@ func _handle_box_select(a: Vector2, b: Vector2) -> void:
         var ant = simulation.ants[ant_id]
         if not ant.is_alive:
             continue
-        var world_pos: Vector3 = ant.position + Vector3(0, 0.4, 0)
+        if SURFACE_3D and _is_underground_point(ant.position):
+            continue   # route by the ant's MODE: surface drag never grabs vault ants
+        # Hybrid law: the projected position IS the ant's world anchor
+        # (terrain height in y); legacy keeps raw sim coords.
+        var world_pos: Vector3 = (_project_ant_position(ant.position)
+            if SURFACE_3D else ant.position) + Vector3(0, 0.4, 0)
         if rts_camera.is_position_behind(world_pos):
             continue
         if rect.has_point(rts_camera.unproject_position(world_pos)):
@@ -1095,8 +1131,11 @@ func _handle_box_select_cutaway(a: Vector2, b: Vector2) -> void:
     # point — the sign convention differs from the Hesse form.)
     if not cut_cam:
         return
+    # The pick plane rides the ants: world z = bury + CUTAWAY_VIEW_Z in
+    # hybrid mode (identity in pure-cutaway, where the bury is zero).
     var plane := Plane(DIORAMA_PICK_NORMAL,
-        Vector3(0.0, 0.0, CUTAWAY_VIEW_Z))
+        Vector3(CUTAWAY_BURY.x, CUTAWAY_BURY.y,
+            CUTAWAY_BURY.z + CUTAWAY_VIEW_Z))
     var hit_a = _cut_ray_plane_hit(a, plane)
     var hit_b = _cut_ray_plane_hit(b, plane)
     if hit_a == null or hit_b == null:
@@ -1137,12 +1176,17 @@ func _handle_selection(screen_pos: Vector2) -> void:
     if not result:
         _deselect_all()
         return
-    # Cutaway: the ray hits the picking box in view coords; the pick test
-    # needs sim coords (x shifted back, z≈0 plane).
+    # World hit → sim coords for the pick kernel. Underground view: the ray
+    # hits the buried picking box (world = bury + local); surface view in
+    # hybrid mode: the ray hits the terrain, whose colony strip carries the
+    # same +CUTAWAY_X_OFF frame — both unshift x back to sim. Legacy
+    # top-down keeps raw coords (sim == world).
     var pick_pos: Vector3 = result.position
-    if CUTAWAY:
-        pick_pos = Vector3(pick_pos.x - CUTAWAY_X_OFF, 0.0,
-            pick_pos.z)
+    if CUTAWAY and _view_is_underground():
+        pick_pos = Vector3(pick_pos.x - CUTAWAY_X_OFF - CUTAWAY_BURY.x, 0.0,
+            pick_pos.z - CUTAWAY_BURY.z)
+    elif SURFACE_3D:
+        pick_pos = Vector3(pick_pos.x - CUTAWAY_X_OFF, 0.0, pick_pos.z)
     # The pick lives in the simulation kernel (testable headless): nearest
     # living ant within pick radius of the ground hit.
     var ant_id = simulation.pick_ant_at(pick_pos, 1.5)
@@ -1167,9 +1211,15 @@ func _handle_move_order(screen_pos: Vector2) -> void:
     var result = space_state.intersect_ray(query)
     if result:
         var target_pos: Vector3 = result.position
-        if CUTAWAY:
-            # Click point on the cutaway → sim plane coords (surface).
-            target_pos = Vector3(target_pos.x - CUTAWAY_X_OFF, 0.0, 0.0)
+        if CUTAWAY and _view_is_underground():
+            # Click point on the buried cutaway → sim plane coords (surface).
+            target_pos = Vector3(
+                target_pos.x - CUTAWAY_X_OFF - CUTAWAY_BURY.x, 0.0, 0.0)
+        elif SURFACE_3D:
+            # Click point on the terrain → sim coords (the colony strip's
+            # +CUTAWAY_X_OFF frame unshifts back; z is shared).
+            target_pos = Vector3(target_pos.x - CUTAWAY_X_OFF, 0.0,
+                target_pos.z)
         else:
             target_pos.y = 0.0
         # Order every selected ant: one simulation order_move per ant
@@ -1249,6 +1299,7 @@ func _update_selection_visual() -> void:
         selection_ring.global_position = anchor + Vector3(0, 0.06, 0)
     else:
         selection_ring.visible = false
+    _maybe_follow_selection_view()   # hybrid law: follow your ants
     _push_selection_to_hud()
 
 func _push_selection_to_hud() -> void:

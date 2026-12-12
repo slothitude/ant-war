@@ -10,6 +10,7 @@ extends SceneTree
 ## Frames land in .tmp-shots/ as PNGs.
 
 const ANT_STATE := preload("res://scripts/simulation/ant_state.gd")
+const OUT_DIR := "res://.tmp-shots"
 
 var _t := 0.0
 var _phase := "boot"        # boot -> command -> closeup -> war -> done
@@ -17,6 +18,8 @@ var _wc                     # WorldController
 var _hero                    # the soldier being photographed
 var _impact_t := -1.0
 var _last_shot_t := -10.0
+var _shots: Array[String] = []
+var _incited := false
 
 
 func _initialize() -> void:
@@ -32,6 +35,14 @@ func _frame() -> void:
 	if _t > 120.0:
 		_finish()
 		return
+	if int(_t * 2.0) != int((_t - delta) * 2.0):
+		var wc_probe = _find_world_controller()
+		var shots_n := -1
+		if wc_probe != null and wc_probe.simulation != null 				and wc_probe.simulation.has_method("get_projectiles"):
+			shots_n = wc_probe.simulation.get_projectiles().size()
+		print("t=%.1f phase=%s wc=%s title=%s shots=%d" % [
+			_t, _phase, wc_probe != null,
+			wc_probe != null and wc_probe.title_shown, shots_n])
 	match _phase:
 		"boot":
 			_wc = _find_world_controller()
@@ -49,6 +60,12 @@ func _frame() -> void:
 				_snap("gun_1_closeup")
 				_phase = "war"
 		"war":
+			# INCITE: once, march every soldier of the first colony at the
+			# nearest enemy soldier — public order APIs only (M4 law) — so
+			# the rifles open up while the camera is parked.
+			if not _incited:
+				_incite_war()
+				_incited = true
 			# follow a fighting soldier; snap when a shot is in the air
 			var fighter = _pick_soldier(true)
 			if fighter != null and (_hero == null or fighter != _hero):
@@ -71,21 +88,44 @@ func _frame() -> void:
 
 
 func _find_world_controller():
-	var found := root.get_node_or_null("WorldController")
-	if found == null:
-		for child in root.get_children():
-			if child.get_script() != null and str(child.get_script().get_instance_base_type()) == "Node":
-				if "simulation" in child and child.simulation != null:
-					return child
-	return found
+	# recursive: bootstrap nests the controller somewhere under the scene
+	var stack := [root.get_child(root.get_child_count() - 1)]
+	while not stack.is_empty():
+		var n = stack.pop_back()
+		if n != null and "title_shown" in n and "cutaway" in n:
+			return n
+		stack.append_array(n.get_children())
+	return null
 
 
 func _take_command() -> void:
 	paused = false                     # the title gate IS the pause
 	_wc.title_shown = false
-	var overlay := _wc.get_node_or_null("TitleOverlay")
+	var overlay = _wc.get_node_or_null("TitleOverlay")
 	if overlay != null:
 		overlay.queue_free()
+
+
+## Incite the war: every soldier of colony A attack-moves at the enemy
+## nest; every soldier of colony B defends at its own nest mouth. Public
+## order APIs only — the same laws an LLM agent plays by (M4).
+func _incite_war() -> void:
+	if _wc == null or _wc.simulation == null:
+		return
+	var sim = _wc.simulation
+	var cols: Array = sim.colonies.values()
+	if cols.size() < 2:
+		return
+	var nest_a = cols[0].nest_position
+	var nest_b = cols[1].nest_position
+	for ant in sim.ants.values():
+		if not ant.is_alive or int(ant.caste) != int(ANT_STATE.Caste.SOLDIER):
+			continue
+		if int(ant.colony_id) == int(cols[0].colony_id):
+			sim.order_attack_move(ant.id, nest_b)
+		else:
+			sim.order_defend(ant.id, nest_a)
+	print("PHOTO: war incited")
 
 
 func _pick_soldier(fighting: bool):
