@@ -16,7 +16,7 @@ config_features="PackedStringArray(\"editor\")"
 
 config/name="ANT WAR"
 run/main_scene="res://scenes/bootstrap.tscn"
-config/features=PackedStringArray("4.7")
+config/features=PackedStringArray("4.6")
 run/first_scene="res://scenes/bootstrap.tscn"
 
 [display]

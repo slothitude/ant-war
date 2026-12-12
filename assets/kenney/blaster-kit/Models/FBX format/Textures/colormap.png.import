@@ -2,21 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cyi8p6pomfeyv"
-path.s3tc="res://.godot/imported/colormap.png-41ae0127e435d8dd391ae8d6693406ed.s3tc.ctex"
+uid="uid://cp4jyqr2arg4d"
+path="res://.godot/imported/colormap.png-41ae0127e435d8dd391ae8d6693406ed.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://assets/kenney/blaster-kit/Models/FBX format/Textures/colormap.png"
-dest_files=["res://.godot/imported/colormap.png-41ae0127e435d8dd391ae8d6693406ed.s3tc.ctex"]
+dest_files=["res://.godot/imported/colormap.png-41ae0127e435d8dd391ae8d6693406ed.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -24,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
@@ -38,4 +37,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1

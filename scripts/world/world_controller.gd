@@ -748,6 +748,10 @@ func _setup_title() -> void:
     panel.offset_top = -140
     panel.offset_bottom = 140
     panel.mouse_filter = Control.MOUSE_FILTER_STOP
+    # gui_input must flow while the tree is PAUSED (this gate IS the pause):
+    # a default-process_mode panel receives no GUI events when paused —
+    # the title screen would be unclickable forever (named past bug).
+    panel.process_mode = Node.PROCESS_MODE_WHEN_PAUSED
     overlay.add_child(panel)
     var vb := VBoxContainer.new()
     vb.set_anchors_preset(Control.PRESET_FULL_RECT)
