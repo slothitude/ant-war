@@ -85,7 +85,7 @@ static func toonify(mat: Material) -> void:
 	sm.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
 	sm.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	sm.rim_enabled = true
-	sm.rim = 0.3
+	sm.rim = 0.22   # softened: 0.3 rim at 8-14 m tree scale read as slate edges
 	sm.rim_tint = 0.5
 
 

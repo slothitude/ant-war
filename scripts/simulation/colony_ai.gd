@@ -102,18 +102,116 @@ const BUCKET_CADENCE_TICKS: Dictionary = {
 	Bucket.DEFENSE: 10,     # 0.5 s: alarms answered promptly
 }
 
-const HOME_ALARM_RADIUS: float = 8.0  # an alarm this close to home is home's
+## An alarm this close to home is home's. THE DEFENSE-DEPTH MATH (war-balance
+## lane, 12-13): a raider that crosses the bell ear (Combat.ALARM_RADIUS 12 m
+## from any own ant) still has ~12 m to cover at the soldier march speed
+## 3.2 m/s = 75 ticks of warning. The DEFENSE bucket polls every 10 ticks and
+## a home guard answers from inside DEFEND_NEST_RADIUS 5 m (~31 ticks of
+## march), so the reply lands well before contact — IF soldiers are home.
+## The old 36 m arena broke that arithmetic: both armies marched out at tick 1
+## and met mid-field at tick 89, so when the raider reached the loser's nest
+## at ~tick 470 every defender was already dead and the queen fell alone at
+## ~tick 650. Distance is the defense's only clock (hence the wider arena,
+## the forage window and the home guard below).
+const HOME_ALARM_RADIUS: float = 8.0
 const WAR_PRESS_CONFIDENCE: float = 2.0
 const WAR_RECALL_CONFIDENCE: float = 3.0
 const DEFEND_ALARM_CONFIDENCE: float = 2.5
 ## After the home alarm bell goes quiet, the colony keeps the peace this long
-## (60 s at 20 Hz) before the WAR bucket plans a NEW conquest raid. A defense
+## (30 s at 20 Hz) before the WAR bucket plans a NEW conquest raid. A defense
 ## must not become a conquest: the squad that just repelled a raider holds its
 ## post at home instead of marching on a passive neighbor as the sequel (the
 ## defense law: soldiers END the fight within recall distance of home). Active
 ## raids are untouched — press and recall run on their own laws; only a fresh
-## launch from peace waits out the quiet period.
-const WAR_QUIET_AFTER_ALARM_TICKS: int = 1200
+## launch from peace waits out the quiet period. VALUE (war-balance lane,
+## 12-13): 1200 ticks (the old 60 s) plus the regroup clock made raid rounds
+## land every 70-90 s and matches ran to the 6-minute budget with both queens
+## standing (the tick trace: 3-4 launches per side, none decisive). 600 ticks
+## puts war rounds on a 45-60 s cadence — a 3-round war still fits the
+## 2-6 minute match window with margin.
+const WAR_QUIET_AFTER_ALARM_TICKS: int = 600
+
+## THE FORAGE WINDOW (war-balance lane, 12-13): no FRESH conquest raid may
+## launch before this tick — both economies must build before the first
+## blood. 1800 ticks = 90 s at the 20 Hz arena clock. The host applies it
+## through war_open_tick (MatchRunner sets the arena's drivers at boot); a
+## standalone ColonyAI keeps the default 0 = war opens at once, because the
+## m3b suites build their own colonies and pin raid-at-strength on their own
+## short clocks. Recalls and presses of an ALREADY-marching raid are never
+## gated by this — once war is open it runs on its own laws.
+const WAR_MIN_TICKS: int = 1800
+
+## THE HOME GUARD (war-balance lane, 12-13): the share of the army that
+## STAYS HOME when a raid marches. The old law marched every living soldier
+## (the all-in): the loser of the mid-field grind had zero defenders when the
+## winner's survivors arrived, so the queen fell unopposed and the match
+## collapsed into one coin-flip engagement. Sixty percent holds — MORE than
+## marches: a probe raid is deliberately outnumbered at the walls (guard +
+## alarm answer + the larva pipe reinforcing at home), so the first raid is
+## usually REPELLED rather than decisive. The war then runs rounds — repel,
+## counter-raid, siege — instead of one knockout punch (the tick trace:
+## at 0.5 the winner of the mid-field grind committed 10 soldiers over the
+## walls at t~2400 and the match was over by t~3200 in every seed; one
+## coin flip decided everything). See HOME_ALARM_RADIUS for the depth math.
+const WAR_HOME_GUARD_FRACTION: float = 0.6
+
+## THE QUEEN LAST STAND (war-balance lane, 12-13): when the nest is BREACHED
+## (a living enemy inside Combat.DEFEND_NEST_RADIUS of home), the defense
+## point is the queen's own cell — soldiers die around her before she does,
+## with or without the alarm bell. The old defense only ever answered the
+## bell; a raider that slipped past it found the queen alone at the nest
+## (800 hp buys ~8 s against one soldier — nothing without an escort).
+const QUEEN_LAST_STAND: bool = true
+## THE QUEEN GUARD POST (war-balance lane, 12-13): the last stand CONCENTRATES
+## — a guard is re-posted onto the queen cell unless it already stands within
+## this distance of it. The wall-fight trace showed why the tight radius
+## matters: the old order path suppressed re-posting whenever a guard's old
+## defend post was "close enough" (within the 5 m defend radius), so five
+## rifles held a scattered ring while ONE raider stood at the queen grinding
+## her 800 hp for ~500 ticks under their guns. Concentrated, the same rifles
+## stack ~1.65 dmg/tick and the raider dies in ~100 — the queen a siege has
+## to actually break through to touch.
+const QUEEN_GUARD_POST_RADIUS: float = 2.0
+
+## THE SIEGE COMMIT (war-balance lane, 12-13): a raid squad that has held
+## ground inside the enemy's BELL EAR (Combat.ALARM_RADIUS 12 m of its nest)
+## for this many ticks calls the home guard in. The tick traces fixed the
+## line from both sides: at the 5 m walls the commit NEVER fired — the
+## fighting defense pounces on anything that touches the breach (see the
+## queen last stand), so no probe ever held the walls 100 ticks and matches
+## stalled into raids-repelled-forever (all five seeds ran out the budget).
+## At the bell ear the commit is the raid's real escalation ladder: the
+## probe must BEAT the enemy's hunting guards in a field fight (under the
+## fighting-defense law that is a real fight, not statue clubbing) and hold
+## the ground 100 ticks before the reserve pours in. If the probe dies
+## mid-field the guard never marches — the home nest is never stripped on
+## a lost gamble.
+const SIEGE_COMMIT_TICKS: int = 100
+
+## THE MOP-UP LAW (war-balance lane, 12-13): against a QUEENLESS target — a
+## colony that can never lay another ant and can never win — the raid
+## threshold collapses to this and the guard marches too (total war): the
+## husk cannot raid back, so home is safe. The diagnosis showed winners
+## stalled with 30+ ants against a 1-4-ant husk: the broken wartime economy
+## (soldiers cost 36, granary hovering under it) could never re-raise a full
+## raid-threshold army, so the husk outlived the budget. Finishing a husk is
+## police work, not war — any living soldier may march, and the squad hunts
+## the husk's scattered adults (see _raid_objective) instead of camping a
+## nest the stragglers never return to.
+const RAID_MOPUP_THRESHOLD: int = 1
+
+## PROBE DISCIPLINE (war-balance lane, 12-13): a raid squad down to less
+## than half its marching strength is a FAILED probe — the survivors come
+## home and the war bucket regroups for RAID_REGROUP_TICKS before the next
+## probe marches. Without this the probe ground on at the walls until its
+## last ant died (the tick trace: a 65 s static standoff, t~2400-3700,
+## raiders whittling a guard they could not break), and the winner of the
+## mid-field grind never had to win a second fight. With it the war runs
+## rounds: repelled probe -> regroup -> the counter-raid from the side
+## whose guard army is still intact -> siege. A raid that ends in VICTORY
+## (target annihilated) arms nothing — mop-ups march when they must.
+const RAID_ABORT_FRACTION: float = 0.5
+const RAID_REGROUP_TICKS: int = 600  # 30 s at 20 Hz between failed probes
 
 var sim = null              # AntSimulation, set at construction
 var colony = null           # the Colony this will drives
@@ -136,6 +234,19 @@ var raid_squad_ids: Array[int] = []
 ## The last tick the home alarm bell rang (WAR_QUIET_AFTER_ALARM_TICKS law).
 ## Sentinel opens the gate at tick 0 when no alarm has ever rung.
 var _last_home_alarm_tick: int = -WAR_QUIET_AFTER_ALARM_TICKS
+## The tick the host opens the war — the arena's forage window (ColonyAI.
+## WAR_MIN_TICKS, applied by MatchRunner at boot). 0 = always open: a
+## standalone ColonyAI (the m3b suites) raids as soon as strength allows.
+var war_open_tick: int = 0
+## The SIEGE COMMIT clock: the first tick the raid squad held ground inside
+## the enemy nest radius, or -1 when it is not at the walls (reset on launch,
+## recall, and every think the squad is off the walls — see _run_siege_commit).
+var raid_siege_since: int = -1
+## The raid's marching strength at launch (probe discipline: the abort test
+## compares the living squad against this). 0 = no raid in flight.
+var raid_launched_size: int = 0
+## The tick the next probe may march after a failed one (RAID_REGROUP_TICKS).
+var _raid_regroup_until_tick: int = 0
 
 var _last_think_tick: Dictionary = {}  # bucket -> last tick the bucket ran
 var _lay_base_captured: bool = false
@@ -334,7 +445,12 @@ func _run_war() -> void:
 			raid_active = false
 			raid_target_colony_id = -1
 			raid_squad_ids = []
+			raid_siege_since = -1
+			raid_launched_size = 0
 			target = null
+		else:
+			_run_siege_commit(target, soldiers)
+			_run_probe_discipline()
 	var candidates: Dictionary = {WarDecision.PEACE: DECISION_FLOOR}
 	var queen_alive: bool = colony.queen != null and colony.queen.alive
 	if raid_active:
@@ -352,13 +468,23 @@ func _run_war() -> void:
 	# defenders 33 m to the passive nest and conquering it. A defense must
 	# not become a conquest: after defending home, the squad holds its post
 	# until the peace has held a full minute.
+	# THE FORAGE WINDOW (war-balance lane): a fresh raid also waits for the
+	# host's war_open_tick — the arena's economy phase, before the first
+	# blood (war_open_tick defaults 0: standalone law unchanged).
 	elif queen_alive and alarm_point == null \
-			and sim.tick_count - _last_home_alarm_tick >= WAR_QUIET_AFTER_ALARM_TICKS \
-			and soldiers.size() >= threshold:
+			and sim.tick_count >= war_open_tick \
+			and sim.tick_count >= _raid_regroup_until_tick \
+			and sim.tick_count - _last_home_alarm_tick >= WAR_QUIET_AFTER_ALARM_TICKS:
 		target = _weakest_enemy_target()
 		if target != null:
-			# Confidence scales with the surplus above the raid threshold.
-			candidates[WarDecision.RAID] = 1.0 + float(soldiers.size() - threshold)
+			# THE MOP-UP LAW: the strength bar collapses against a queenless
+			# husk (it can never fight a war again — see RAID_MOPUP_THRESHOLD).
+			var need: int = threshold
+			if _target_queenless(target):
+				need = RAID_MOPUP_THRESHOLD
+			if soldiers.size() >= need:
+				# Confidence scales with the surplus above the raid threshold.
+				candidates[WarDecision.RAID] = 1.0 + float(soldiers.size() - need)
 	var decision: int = _decide(Bucket.WAR, candidates, WarDecision.PEACE)
 	match decision:
 		WarDecision.RAID:
@@ -371,23 +497,107 @@ func _run_war() -> void:
 		_:
 			pass  # PEACE: below threshold, no living target, or nothing to press
 
+## The raid marches with the army MINUS the home guard (THE HOME GUARD law,
+## WAR_HOME_GUARD_FRACTION): the nest is never left bare against a live
+## enemy. total_war (the MOP-UP LAW against a queenless husk) sends everyone:
+## a husk cannot raid back, so home is safe. Deterministic pick: soldiers
+## arrive in id order, the tail marches, the head holds. A one-ant army is
+## all guard — nobody marches (the launch simply does not happen).
+func _raid_squad(soldiers: Array, total_war: bool = false) -> Array:
+	if soldiers.is_empty():
+		return []
+	if total_war:
+		return soldiers
+	var guard_size: int = maxi(1, floori(float(soldiers.size()) * WAR_HOME_GUARD_FRACTION))
+	var squad_size: int = soldiers.size() - guard_size
+	if squad_size <= 0:
+		return []
+	return soldiers.slice(guard_size)
+
+## THE SIEGE COMMIT (war-balance lane): the raid squad holding ground inside
+## the enemy's walls (Combat.DEFEND_NEST_RADIUS of its nest — the breach
+## radius the last stand reads) for SIEGE_COMMIT_TICKS calls the home guard
+## in — probe first, siege only what is being won. The probe's clock resets
+## whenever the squad is pushed off the walls. Committed guards join the
+## raid roster (they press and recall with it from then on); ants already
+## gripping a target are left to their fight.
+func _run_siege_commit(target, soldiers: Array) -> void:
+	var inside := false
+	for ant_id in raid_squad_ids:
+		var ant = sim.get_ant(ant_id)
+		if ant != null and ant.is_alive \
+				and ant.position.distance_to(target.nest_position) <= Combat.ALARM_RADIUS:
+			inside = true
+			break
+	if not inside:
+		raid_siege_since = -1  # the probe was pushed off the walls
+		return
+	if raid_siege_since < 0:
+		raid_siege_since = sim.tick_count
+	if sim.tick_count - raid_siege_since < SIEGE_COMMIT_TICKS:
+		return
+	var squad_set: Dictionary = {}
+	for ant_id in raid_squad_ids:
+		squad_set[int(ant_id)] = true
+	var objective: Vector3 = _raid_objective(target)
+	for s in soldiers:
+		var sid := int(s.id)
+		if squad_set.has(sid) or s.task == AntState.Task.ATTACK:
+			continue  # already in, or already gripping someone
+		raid_squad_ids.append(sid)
+		_act("order_attack_move", sid, {"position": objective, "reason": "siege"})
+
+## THE RAID OBJECTIVE (war-balance lane): the enemy nest while its queen
+## lives — break the colony at its granary door — else the living husk ant
+## nearest home (THE HUNT: a queenless colony's last adults can scatter to
+## far sources and never come home, so raiders camping the nest starve
+## waiting; the squad hunts the stragglers instead). Deterministic pick.
+func _raid_objective(target) -> Vector3:
+	if not _target_queenless(target):
+		return target.nest_position
+	var best: AntState = null
+	var best_dist: float = INF
+	for ant in sim.ants.values():
+		if ant.is_alive and ant.colony_id == target.colony_id:
+			var d: float = colony.nest_position.distance_to(ant.position)
+			if d < best_dist:
+				best_dist = d
+				best = ant
+	if best != null:
+		return best.position
+	return target.nest_position  # nothing left to hunt: the nest it is
+
+## A target is a husk when its queen can never lay again (the MOP-UP LAW's
+## test). Observed state only — the queen body and its aliveness.
+func _target_queenless(enemy_colony) -> bool:
+	return enemy_colony.queen == null or not enemy_colony.queen.alive \
+		or enemy_colony.queen_ant == null or not enemy_colony.queen_ant.is_alive
+
 func _launch_raid(target, soldiers: Array) -> void:
+	var total_war: bool = _target_queenless(target)
+	var squad: Array = _raid_squad(soldiers, total_war)
+	if squad.is_empty():
+		return  # the whole army IS the guard: nobody marches this think
+	var objective: Vector3 = _raid_objective(target)
 	raid_active = true
 	raid_target_colony_id = target.colony_id
 	raid_squad_ids = []
-	for s in soldiers:
+	raid_siege_since = -1
+	raid_launched_size = squad.size()
+	for s in squad:
 		raid_squad_ids.append(int(s.id))
-	for s in soldiers:
-		_act("order_attack_move", int(s.id), {"position": target.nest_position, "squad_size": soldiers.size()})
+	for s in squad:
+		_act("order_attack_move", int(s.id), {"position": objective, "squad_size": squad.size()})
 
 ## Orders override autonomy until complete: raiders that went idle (target
-## died) or drifted off the axis are re-pointed at the target nest. Ants
-## already fighting (ATTACK) are left to their grip.
+## died) or drifted off the axis are re-pointed at the raid objective (the
+## enemy nest, or the hunted husk ant once the queen is down). Ants already
+## fighting (ATTACK) are left to their grip.
 func _press_raid() -> void:
 	var target = sim.colonies.get(raid_target_colony_id, null)
 	if target == null:
 		return
-	var nest: Vector3 = target.nest_position
+	var objective: Vector3 = _raid_objective(target)
 	for ant_id in raid_squad_ids:
 		var ant = sim.get_ant(ant_id)
 		if ant == null or not ant.is_alive:
@@ -395,9 +605,24 @@ func _press_raid() -> void:
 		var drifting: bool = ant.task == AntState.Task.IDLE
 		if ant.task == AntState.Task.MOVE:
 			var going: Vector3 = _target_point(ant)
-			drifting = going.distance_to(nest) > 0.5
+			drifting = going.distance_to(objective) > 0.5
 		if drifting:
-			_act("order_attack_move", ant_id, {"position": nest, "reason": "press"})
+			_act("order_attack_move", ant_id, {"position": objective, "reason": "press"})
+
+## PROBE DISCIPLINE (war-balance lane): a raid squad that fell below half
+## its marching strength is a failed probe — recall the survivors home and
+## arm the regroup clock so the next probe marches only after
+## RAID_REGROUP_TICKS. Called from the war think while the raid lives;
+## _sync_squad has already pruned the fallen. A squad at exactly half or
+## better keeps pressing (a 3-man probe down to 2 still fights).
+func _run_probe_discipline() -> void:
+	if raid_launched_size <= 0:
+		return
+	var alive: int = raid_squad_ids.size()
+	if float(alive) < float(raid_launched_size) * RAID_ABORT_FRACTION:
+		_recall_raid()
+		_raid_regroup_until_tick = sim.tick_count + RAID_REGROUP_TICKS
+		raid_launched_size = 0
 
 func _recall_raid() -> void:
 	for ant_id in raid_squad_ids:
@@ -407,6 +632,8 @@ func _recall_raid() -> void:
 	raid_active = false
 	raid_target_colony_id = -1
 	raid_squad_ids = []
+	raid_siege_since = -1
+	raid_launched_size = 0
 
 func _sync_squad() -> void:
 	var live_squad: Array[int] = []
@@ -435,21 +662,54 @@ func _weakest_enemy_target():
 
 # --- DEFENSE bucket -----------------------------------------------------------
 
-## On ALARM at own nest: soldiers defend (ordered onto the alarm point).
-## Workers keep foraging UNLESS the nest itself is breached — then every
-## forager is recalled to hold the nest. With no alarm, workers still holding
-## an old defense post stand down (the economy re-tasks them at the nest).
+## On ALARM at own nest: soldiers defend (ordered onto the alarm point) and
+## then HUNT — the defend order is the m3b journal law, the attack-move is
+## the operative order. THE FIGHTING-DEFENSE FIX (war-balance lane, 12-13):
+## the tick trace showed DEFEND soldiers never fight — Combat.should_fire
+## requires task ATTACK (the threat gate's DEFEND fire branch is dead code)
+## and a DEFEND ant never converts to the chase — so home guards were
+## statues: one raider ground a queen down for ~500 ticks under nine
+## "guards", another held a colony's alarm bell hostage for 1100 ticks
+## while its whole army stood paralysed. An attack-move soldier walking the
+## answer ENGAGES on its own sight (same perception as everyone — no cheat)
+## and fights: chase, grip, fire. THE QUEEN LAST STAND: when the nest itself
+## is BREACHED and the queen lives, the hunt point is the INTRUDER'S CELL at
+## the walls (the queen is where the intruder is) — soldiers pile onto it.
+## Workers keep foraging UNLESS the nest is breached — then every forager is
+## recalled to hold the nest. With no alarm, workers still holding an old
+## defense post stand down (the economy re-tasks them at the nest).
 func _run_defense() -> void:
 	var alarm_point = _home_alarm_point()  # Vector3 or null (observed, own ants)
+	var queen_alive: bool = colony.queen_ant != null and colony.queen_ant.is_alive
+	var breach_point: Variant = _breach_point()  # Vector3 or null (observed)
+	var last_stand: bool = QUEEN_LAST_STAND and queen_alive and breach_point != null
+	# Defense point: the intruder at the walls FIRST (last stand), else the
+	# alarm bell's position, else nothing (HOLD).
+	var defend_point = alarm_point
+	var hunt_point: Variant = alarm_point
+	var reason := "alarm"
+	if last_stand:
+		defend_point = breach_point
+		hunt_point = breach_point
+		reason = "last_stand"
 	var candidates: Dictionary = {DefenseDecision.HOLD: DECISION_FLOOR}
-	if alarm_point != null:
+	if defend_point != null:
 		candidates[DefenseDecision.DEFEND_ALARM] = DEFEND_ALARM_CONFIDENCE
 	var decision: int = _decide(Bucket.DEFENSE, candidates, DefenseDecision.HOLD)
 	if decision == DefenseDecision.DEFEND_ALARM:
 		for s in _living_caste(AntState.Caste.SOLDIER):
-			if _needs_defense_order(s, alarm_point):
-				_act("order_defend", int(s.id), {"position": alarm_point, "reason": "alarm"})
-		if _nest_breached():
+			if s.task == AntState.Task.ATTACK:
+				continue  # already gripping the threat — leave the fight alone
+			# THE JOURNALED ANSWER (m3b law): the defend order onto the point.
+			var post_radius: float = QUEEN_GUARD_POST_RADIUS if last_stand else Combat.DEFEND_NEST_RADIUS
+			if _needs_defense_order(s, defend_point, post_radius):
+				_act("order_defend", int(s.id), {"position": defend_point, "reason": reason})
+			# THE OPERATIVE ORDER (fighting-defense fix): attack-move onto the
+			# threat so the soldier ENGAGES and fights on its own sight. An
+			# ant already marching this exact hunt is left alone (no spam).
+			if _needs_hunt_order(s, hunt_point):
+				_act("order_attack_move", int(s.id), {"position": hunt_point, "reason": "hunt"})
+		if breach_point != null:
 			for w in _living_caste(AntState.Caste.WORKER):
 				if w.task == AntState.Task.FORAGE:
 					_act("order_defend", int(w.id), {"position": colony.nest_position, "reason": "breach"})
@@ -459,11 +719,52 @@ func _run_defense() -> void:
 				if w.task == AntState.Task.DEFEND and not w.alarmed:
 					_act("order_move", int(w.id), {"position": colony.nest_position, "reason": "stand_down"})
 
-func _needs_defense_order(soldier, alarm_point: Vector3) -> bool:
+## Whether this soldier still needs the attack-move hunt onto `point`:
+## anything not already gripping (ATTACK) and not already marching the same
+## hunt (MOVE to within 0.5 m of it) is re-pointed. A DEFEND ant is ALWAYS
+## re-pointed — under the current fire law a DEFEND ant cannot fight, so
+## holding a defend post is holding a statue post.
+func _needs_hunt_order(soldier, point: Vector3) -> bool:
+	if soldier.task == AntState.Task.MOVE and soldier.target is Vector3:
+		return _target_point(soldier).distance_to(point) > 0.5
+	if soldier.task == AntState.Task.ATTACK:
+		return false
+	return true
+
+## The intruder at the walls: the enemy ant nearest the nest inside the
+## breach radius (deterministic: nearest wins, id order breaks ties), or
+## null when the nest is not breached. Observed state only.
+func _breach_point():  # Variant: Vector3 or null
+	var best: AntState = null
+	var best_dist: float = INF
+	for ant in sim.ants.values():
+		if not ant.is_alive or ant.colony_id == colony.colony_id:
+			continue
+		var d: float = ant.position.distance_to(colony.nest_position)
+		if d <= Combat.DEFEND_NEST_RADIUS and d < best_dist:
+			best_dist = d
+			best = ant
+	if best != null:
+		return best.position
+	return null
+
+## The queen's own cell — where the last stand forms (read-only observation).
+## Falls back to the nest once the queen body is gone: nothing left to die
+## around, so the post collapses back to the granary door.
+func _queen_cell() -> Vector3:
+	if colony.queen_ant != null and colony.queen_ant.is_alive:
+		return colony.queen_ant.position
+	return colony.nest_position
+
+## Whether this soldier still needs a defense order onto `point`.
+## `post_radius` is the tolerance: an ant already holding a post within the
+## radius of `point` is left alone (no re-order spam). The last stand calls
+## with the tight QUEEN_GUARD_POST_RADIUS — concentration is the whole law.
+func _needs_defense_order(soldier, point: Vector3, post_radius: float = Combat.DEFEND_NEST_RADIUS) -> bool:
 	if soldier.task == AntState.Task.ATTACK:
 		return false  # already fighting — leave the grip alone
 	if soldier.task == AntState.Task.DEFEND:
-		return _target_point(soldier).distance_to(alarm_point) > Combat.DEFEND_NEST_RADIUS
+		return _target_point(soldier).distance_to(point) > post_radius
 	return true
 
 # --- Observed-state readers (READS only — the AI never writes these) ---------

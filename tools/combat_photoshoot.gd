@@ -61,14 +61,15 @@ func _frame() -> void:
 			_aim_camera(soldier.position, 5.0)
 			if _t > 20.0:   # let the smoothing settle on the close-up
 				_snap("gun_1_closeup")
+				# ground close-up: park the lens on bare terrain
+				_aim_camera(Vector3(30.0, 0.0, 6.0), 4.0)
+				_snap("ground_closeup")
 				_phase = "war"
 		"war":
 			# INCITE: once, march every soldier of the first colony at the
 			# nearest enemy soldier — public order APIs only (M4 law) — so
 			# the rifles open up while the camera is parked.
-			if not _incited:
-				_incite_war()
-				_incited = true
+			# DIAGNOSTIC RUN: war NOT incited — clean ground frames
 			# follow a fighting soldier ON THE TERRAIN (RTS rig); snap
 			# when a shot is in the air
 			var fighter = _pick_soldier(true)

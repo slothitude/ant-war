@@ -60,6 +60,33 @@ const NIGHT_AMBIENT_COLOR := Color(0.38, 0.44, 0.60)
 const NIGHT_AMBIENT_ENERGY := 0.35
 const NIGHT_BG_ENERGY := 1.0
 
+# --- living-ground law (GROUND lane 12-13) ----------------------------------
+# The field measured as dry sand: the grass_ground bake is tan (mean
+# rgb(110,96,62) — red OVER green), the whole map sits in one hue, and the
+# height/slope story (valley floor → meadow → crest rock) was invisible.
+# Fix = per-vertex BIOME TINT from height + slope, mottled by a moss-jitter
+# noise. Ramp anchors are MEASURED on the shipped field (seed 1337, res 512):
+# height p10/p50/p90 = -2.0 / 0.0 / +2.0 m; slope dot(N,UP) p50 = 0.97
+# (14 deg) with the steepest 5% of cells at >= 27 deg.
+const VALLEY_H := -0.6     # below: lush valley floor (p10 depth is -2 m)
+const DRY_H := 0.4         # lush -> dry-meadow crossover
+const ROCK_H := 1.1        # above: exposed crest rock (p90 = +2 m)
+const VALLEY_TINT := Color(0.55, 0.88, 0.50)   # green-dominant (g/r ~ 1.6): the only way the dry-tan bake rgb(110,96,62) flips to a grass read when multiplied
+const SLOPE_TINT := Color(0.58, 0.64, 0.36)    # dry meadow, olive-leaning
+const ROCK_TINT := Color(0.45, 0.42, 0.40)     # grey-brown cliff face
+const ROCK_SLOPE_DOT := 0.82  # dot(N,UP) where rock mixing starts (~35 deg)
+const ROCK_SLOPE_FULL := 0.62 # fully rock below this (~52 deg)
+# MOSS JITTER: warm/cool per-vertex mottling so the flat tan breaks into
+# organic patches (a second, large-scale layer over the tiled turf).
+const MOSS_JITTER_FREQ := 0.08    # ~12 m patch wavelength
+const MOSS_JITTER_AMOUNT := 0.55
+const MOSS_WARM := Color(0.72, 0.70, 0.32)   # sun-bleached dry grass
+const MOSS_COOL := Color(0.38, 0.58, 0.40)   # damp shaded moss
+const MOSS_JITTER_SEED := 911  # offset from wc.seed; a SEPARATE sampler so wc.noise (the height law) is never touched
+# CONTOUR-BANDING kills, each measured against the .tmp-shots diag frames:
+const NORMAL_MOIRE_FLOOR := 0.50    # grass normal map at 1.0 moires into ripple rings at grazing angles (diagA vs diagB: no-normal removes them; 0.4 still read textured in d2C)
+const SHADOW_MAX_DISTANCE := 150.0  # 300 m shadow range = 7.3 cm texels over 4096 = contour-line acne on near-flat ground (diagA vs diagD: shadows-off erases the isolines); the RTS sightline ends ~120 m
+
 
 # ------------------------------------------------------------- terrain ----
 
@@ -73,9 +100,18 @@ static func generate_terrain(wc) -> void:
 	var vertices: Array[Vector3] = []
 	var uvs: Array[Vector2] = []
 	var normals: Array[Vector3] = []
+	var colors: Array[Color] = []
 	var indices: Array[int] = []
 
 	wc.heightmap.resize(wc.terrain_resolution * wc.terrain_resolution)
+
+	# MOSS JITTER sampler — lives ONLY here; wc.noise stays the untouched
+	# height law (the detail-noise block below mutates its frequency
+	# in-place, so anything sharing the sampler would inherit that).
+	var moss := FastNoiseLite.new()
+	moss.seed = wc.seed + MOSS_JITTER_SEED
+	moss.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	moss.frequency = MOSS_JITTER_FREQ
 
 	# Generate heightmap
 	# GSCL fix 12-11: terrain_size.x / terrain_resolution was int/int = 0 in
@@ -121,6 +157,22 @@ static func generate_terrain(wc) -> void:
 			var zd: float = wc.heightmap[min(z + 1, wc.terrain_resolution - 1) * wc.terrain_resolution + x]
 			normals[idx] = Vector3(xl - xr, 2.0 * cell_x, zu - zd).normalized()
 
+	# BIOME VERTEX TINT (living-ground law, GROUND lane 12-13): the albedo
+	# bake is dry tan (mean rgb(110,96,62), red over green), so height/slope
+	# story carried no hue. Per-vertex COLOR: valley floors go lush green,
+	# the mid field dry meadow, crests and steep faces rock grey-brown,
+	# mottled by the moss jitter so the flat wash breaks into patches.
+	# Heights + normals are already final here; the tint reads both.
+	colors.resize(vertices.size())
+	for z in range(wc.terrain_resolution):
+		for x in range(wc.terrain_resolution):
+			var idx: int = z * wc.terrain_resolution + x
+			var wx: float = (x - wc.terrain_resolution / 2.0) * cell_x
+			var wz: float = (z - wc.terrain_resolution / 2.0) * cell_z
+			var slope_dot: float = normals[idx].dot(Vector3.UP)
+			var jitter: float = moss.get_noise_2d(wx, wz)
+			colors[idx] = _biome_tint(wc.heightmap[idx], slope_dot, jitter)
+
 	# Generate indices (triangles) — 12-12 fix: Godot front faces are
 	# CLOCKWISE; the old a,c,b winding made every triangle back-facing.
 	for gz in range(wc.terrain_resolution - 1):
@@ -145,6 +197,7 @@ static func generate_terrain(wc) -> void:
 	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array(vertices)
 	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array(uvs)
 	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(normals)
+	arrays[Mesh.ARRAY_COLOR] = PackedColorArray(colors)
 	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array(indices)
 	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
@@ -152,6 +205,7 @@ static func generate_terrain(wc) -> void:
 	print("[terrain] surfaces=", arr_mesh.get_surface_count(),
 		" aabb=", arr_mesh.get_aabb(),
 		" verts=", vertices.size(), " tris=", indices.size() / 3,
+		" colored=", colors.size() == vertices.size(),
 		" vis=", wc.terrain_mesh.is_visible_in_tree())
 
 	# GROUND LAW (polish lane 12-12 fix): the banked polyhaven
@@ -179,6 +233,13 @@ static func generate_terrain(wc) -> void:
 	gmat.roughness = 1.0
 	gmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	# 12-13 living-ground fix: the per-vertex biome tint multiplies the turf
+	# albedo — this is the switch that turns the dry tan into meadow/rock.
+	gmat.vertex_color_use_as_albedo = true
+	# 12-13 contour fix: the turf normal at full strength moires into ripple
+	# rings at grazing angles (the far field's "topographic" banding measured
+	# in the diag frames). 0.55 keeps slope depth without the rings.
+	gmat.normal_scale = NORMAL_MOIRE_FLOOR
 	# 12-12 far-shading fix: uv 48 tiled the 2k grass every 1/48 m ≈ 2.1 cm —
 	# ~9,600 repeats across the 200 m map. The 2048-px mip chain (11 levels)
 	# is exhausted by ~50 m of camera distance, so the GPU clamps far ground
@@ -204,6 +265,30 @@ static func generate_terrain(wc) -> void:
 	wc.ground_collision.add_child(collision_shape)
 
 
+# ------------------------------------------------------- biome tint ramp --
+
+## One terrain vertex's biome tint: height band (valley lush -> dry meadow ->
+## crest rock) crossed with slope (rock on steep faces), mottled by the moss
+## jitter (jitter > 0 warms toward sun-bleached grass, < 0 cools toward damp
+## moss). Heights are the SHIPPED height law — this only colors it.
+## Static + documented so tests/test_ground.gd can pin the ramp law directly.
+static func _biome_tint(h: float, slope_dot: float, jitter: float) -> Color:
+	var ground := VALLEY_TINT.lerp(SLOPE_TINT,
+		smoothstep(VALLEY_H, DRY_H, h))
+	ground = ground.lerp(ROCK_TINT, smoothstep(DRY_H, ROCK_H, h))
+	# Steep faces expose rock regardless of altitude: slope_dot falls as the
+	# face steepens, so the ramp runs from FULL (cliff) down to DOT (start).
+	var rock_by_slope := 1.0 - smoothstep(ROCK_SLOPE_FULL, ROCK_SLOPE_DOT,
+		slope_dot)
+	# Rock doesn't mottle — stone doesn't grow grass. Jitter the living
+	# ground, then blend the rock over it.
+	if jitter > 0.0:
+		ground = ground.lerp(MOSS_WARM, jitter * MOSS_JITTER_AMOUNT)
+	elif jitter < 0.0:
+		ground = ground.lerp(MOSS_COOL, -jitter * MOSS_JITTER_AMOUNT)
+	return ground.lerp(ROCK_TINT, rock_by_slope)
+
+
 # ------------------------------------------------------------- scatter ----
 
 ## The old world_controller._scatter_nature body, verbatim: MegaKit/KayKit
@@ -220,10 +305,10 @@ static func scatter_nature(wc) -> void:
 	var plan := [
 		[[MK + "CommonTree_2.gltf", MK + "CommonTree_3.gltf",
 			MK + "CommonTree_5.gltf", KK + "Tree_1_A_Color1.gltf",
-			KK + "Tree_2_B_Color1.gltf"], 18, 18.0, 40.0, 22.0],
+			KK + "Tree_2_B_Color1.gltf"], 18, 8.0, 14.0, 22.0],
 		[[MK + "TwistedTree_3.gltf", MK + "TwistedTree_1.gltf"],
-			2, 45.0, 65.0, 38.0],
-		[[MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf"], 5, 22.0, 34.0, 26.0],
+			2, 12.0, 18.0, 38.0],
+		[[MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf"], 5, 9.0, 15.0, 26.0],
 		[[MK + "Bush_Common_Flowers.gltf", MK + "Bush_Common.gltf"],
 			26, 1.6, 3.4, 12.0],
 		[[KK + "Bush_1_A_Color1.gltf", KK + "Bush_2_C_Color1.gltf",
@@ -341,7 +426,12 @@ static func setup_single_rig(wc) -> void:
 	sun.light_energy = SUN_ENERGY
 	sun.light_color = SUN_COLOR
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 300.0
+	# 12-13 contour fix: 300 m of shadow range spread 4096 depth texels over
+	# 7.3 cm each — near-flat ground then self-shadows in thin contour lines
+	# (measured: shadows-off erases the far field's isoline banding, diagA vs
+	# diagD). 150 m halves the texel; the RTS sightline ends ~120 m and the
+	# buried vault sits < 100 m from a surface camera, so nothing loses shade.
+	sun.directional_shadow_max_distance = SHADOW_MAX_DISTANCE
 	sun.shadow_normal_bias = 0.1
 	sun.shadow_bias = 0.01
 	sun.visible = true

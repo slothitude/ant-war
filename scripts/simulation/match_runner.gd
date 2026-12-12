@@ -28,17 +28,31 @@ const TICK_RATE := 20.0
 const WORLD_HALF := 50.0
 # The chem radar field (untyped const per the class-cache ordering law).
 const PheromoneFieldScript = preload("res://scripts/simulation/pheromone_field.gd")
-# Standard match setup — the game's own nest columns (world_controller:
-# CUTAWAY_X_OFF = 32; player colony grid col 20 -> sim x -12, enemy col 44
-# -> sim x +24).
-const NEST_A := Vector3(-12.0, 0.0, 0.0)
-const NEST_B := Vector3(24.0, 0.0, 0.0)
+# THE ARENA START (war-balance lane, 12-13). The old start mirrored the
+# game's cutaway boot columns (world_controller: CUTAWAY_X_OFF = 32; player
+# colony grid col 20 -> sim x -12, enemy col 44 -> sim x +24 = 36 m apart).
+# The tick-trace diagnosis: both founding armies marched out at tick 1 and
+# met mid-field at tick 89 (~4.5 s) — the forage never started and the
+# whole match was one coin-flip grind. Distance is the defense's only
+# clock, so the arena spreads to MATCH_NEST_A / MATCH_NEST_B, x -26 / +26
+# = 52 m apart: a one-way soldier march (3.2 m/s) is 16.3 s = 326 ticks,
+# the mid-field meeting lands ~8 s after a raid launch, and the last 12 m
+# of approach (75 ticks) fits inside the alarm->guard answer (~40 ticks,
+# see ColonyAI.HOME_ALARM_RADIUS). The LIVE game's boot columns are
+# untouched — world_controller owns them; this is the headless arena's
+# designed symmetric start.
+const MATCH_NEST_A := Vector3(-26.0, 0.0, 0.0)
+const MATCH_NEST_B := Vector3(26.0, 0.0, 0.0)
 const START_FOOD := 300.0     # symmetric start — an arena, not player-vs-AI
 const GRANARY_CAP := 500.0
 const FOUNDERS_WORKERS := 12  # the opening hands; both sides open identically
 const FOUNDERS_SOLDIERS := 4
 const FOOD_SOURCES := 12      # the game's opening board recipe
-const FOOD_X_SPAN := 28.0
+const FOOD_X_SPAN := 20.0     # the board lives BETWEEN the nests: neutral
+                              # ground ~6-46 m from either granary door, so
+                              # both economies forage at like distances and
+                              # contest the middle (the old 28 span put
+                              # sources under the nests themselves)
 const FOOD_MIN := 40.0
 const FOOD_MAX := 120.0
 # ticks_max tiebreak (spec sec 3: winner by "surviving population + economy").
@@ -236,15 +250,34 @@ func run(brains_a: Dictionary, brains_b: Dictionary, p_seed: int, ticks_max: int
 	# Deliberately NOT added to the tree: a hermetic headless run must never
 	# share its ticks with the engine clock, so _physics_process is driven by
 	# hand, one tick per call.
-	var col_a = sim.add_colony(NEST_A, START_FOOD, GRANARY_CAP)
-	var col_b = sim.add_colony(NEST_B, START_FOOD, GRANARY_CAP)
+	var col_a = sim.add_colony(MATCH_NEST_A, START_FOOD, GRANARY_CAP)
+	var col_b = sim.add_colony(MATCH_NEST_B, START_FOOD, GRANARY_CAP)
 	sim.brains_by_colony[int(col_a.colony_id)] = brains_a
 	sim.brains_by_colony[int(col_b.colony_id)] = brains_b
 	sim.add_ai_driver(ColonyAI.new(sim, col_a, ColonyAI.DEFAULT_DIFFICULTY))
 	sim.add_ai_driver(ColonyAI.new(sim, col_b, ColonyAI.DEFAULT_DIFFICULTY))
+	# THE FORAGE WINDOW (war-balance lane): the arena's drivers hold fresh
+	# conquest raids until ColonyAI.WAR_MIN_TICKS (90 s) so both economies
+	# build first. Standalone ColonyAI drivers (the m3b suites) keep the
+	# default open gate — this is the ARENA's phase law, applied at boot.
+	for ai in sim.ai_drivers:
+		ai.war_open_tick = ColonyAI.WAR_MIN_TICKS
 	_spawn_board(sim, p_seed)
-	_spawn_founders(sim, col_a)
-	_spawn_founders(sim, col_b)
+	# THE FAIR COIN (war-balance lane): the sim's micro-timing is ant-id
+	# sensitive — the threat gate staggers by (tick + id), so the side whose
+	# founders spawn FIRST (lower ids) polls a phase set the other lacks and
+	# grips marginally earlier in the symmetric mid-field grind; the siege
+	# commit then amplifies that micro-lead into the whole war (the tick
+	# trace: one boot order won 5 of 5 seeds by the identical timeline). The
+	# seed parity flips the boot order, so across the ladder the loaded phase
+	# favors A on even seeds and B on odd ones — deterministic per seed
+	# (same seed + same brains replays tick for tick), fair across seeds.
+	if p_seed % 2 == 1:
+		_spawn_founders(sim, col_b)
+		_spawn_founders(sim, col_a)
+	else:
+		_spawn_founders(sim, col_a)
+		_spawn_founders(sim, col_b)
 	# THE ONE honest casualty channel: the ant_died signal (M3 counting law).
 	var deaths: Array = []
 	sim.ant_died.connect(func(ant_id: int) -> void: deaths.append(ant_id))
