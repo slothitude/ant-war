@@ -285,3 +285,25 @@ body failed to circulate. The queen's permanent map is its memory.
 - **THE WAR**: colonies fight as organisms — blinding eyes (scouts),
   poisoning blood (chem denial), starving the gut (raiding the gut
   line), cracking the memory (espionage on the permanent map).
+
+## 14. THE EVOLUTIONARY ECOSYSTEM (external review adopted by owner,
+##     12-13: "keep the biological simulation deterministic and
+##     independently testable — let the intelligence evolve outside it")
+
+- **THE ARCHITECTURAL BOUNDARY (protected law)**: three systems, one
+  boundary — the biological simulation determines what ants CAN do
+  (deterministic, seeded, independently testable); the decision
+  architecture determines what they CHOOSE (brains rank legal
+  candidates only); the evolutionary competition determines what
+  WINS. The boundary never blurs: intelligence evolves OUTSIDE the
+  sim, results are measured INSIDE it.
+- **GENETIC LINEAGES**: the ladder ranks the living; lineages tell
+  the story. Every brain file carries ancestry (parent id, mutation
+  generation, dynasty name); the ladder tracks dynasties so the
+  colony can follow where successful brains came from — the arena
+  becomes a readable evolutionary history, not a scoreboard.
+- **THE TESTBED**: the arena is the experimental environment for the
+  wider AI work (that_guy, Mortar): learned vs hand-written decision
+  scoring, strategy emerging from competition without instruction,
+  small nets coordinating hundreds of independent agents — real
+  questions, measured in a controlled deterministic world.
