@@ -138,6 +138,7 @@ var cutaway  # UndergroundView
 var cut_cam: CutawayCamera
 var cut_picker: StaticBody3D
 var _dig_script  # loaded dig_grid.gd — CELL/WIDTH/DEPTH consts (see _setup_cutaway)
+var _svb_script  # SoilVolumeBuilder script — the bent-slice mapping (tilt law)
 
 # Surface diorama (lane YARD, spec §5)
 var _diorama_root: Node3D
@@ -350,6 +351,13 @@ func _setup_cutaway() -> void:
         "res://scripts/presentation/underground_view.gd")
     dig_grid = DigGridScript.new()
     _dig_script = DigGridScript   # kept for CELL/WIDTH consts in the diorama
+    _svb_script = load("res://scripts/presentation/soil_volume_builder.gd")
+
+    # DIG ORDERS (slice SLICE-B): the sim reaches the world's grid by
+    # injection — dig execution lives in the sim, the grid (and its boot
+    # nests) stay world-side. Headless law: no attach, no digging.
+    if simulation != null:
+        simulation.attach_dig_grid(dig_grid)
 
     # Player nest: entrance shaft near the left third + brood/granary
     # chambers, per the design (colony spreads downward).
@@ -987,10 +995,19 @@ func _project_ant_position(ant_pos: Vector3) -> Vector3:
         return ant_pos   # legacy top-down: the sim plane IS the world plane
     if _is_underground_point(ant_pos):
         if SURFACE_3D:
+            # PANDEMONIUM TILT: underground ants ride the BENT slice —
+            # SoilVolumeBuilder.cell_to_world carries depth down AND into
+            # the screen (spec §8; same mapping the soil mesh uses).
+            var cell := Vector2i(
+                clampi(int((ant_pos.x + CUTAWAY_X_OFF) / _dig_script.CELL),
+                        0, _dig_script.WIDTH - 1),
+                clampi(int(-ant_pos.z / _dig_script.CELL),
+                        0, _dig_script.DEPTH - 1))
+            var c2w: Vector3 = _svb_script.cell_to_world(cell)
             return Vector3(
-                ant_pos.x + CUTAWAY_X_OFF + CUTAWAY_BURY.x,
-                CUTAWAY_BURY.y + ant_pos.z,
-                CUTAWAY_VIEW_Z + CUTAWAY_BURY.z)
+                c2w.x + CUTAWAY_BURY.x,
+                c2w.y + CUTAWAY_BURY.y,
+                c2w.z + CUTAWAY_VIEW_Z + CUTAWAY_BURY.z)
         return Vector3(ant_pos.x + CUTAWAY_X_OFF, -ant_pos.z, CUTAWAY_VIEW_Z)
     if SURFACE_3D:
         var wx: float = ant_pos.x + CUTAWAY_X_OFF
@@ -1064,7 +1081,18 @@ func _refresh_view_hint() -> void:
         return
     for child in strip.get_children():
         if child is Label:
-            child.text = "LMB select · RMB move · drag = box select · G = surface/underground (now: %s)" % view
+            child.text = "LMB select · RMB move · CTRL+RMB dig · drag = box select · G = surface/underground (now: %s)" % view
+
+# --- DIG orders (slice SLICE-B): the missing RTS verb -----------------------
+# Grammar (RA2): RMB = move; CTRL+RMB = the modified order — DIG. Surface
+# view: the click marks the grid COLUMN nearest the pick (sim x → grid col
+# through the sim's dig_column_at law), ants dig DOWN from row 0 — the player
+# marks WHERE. Underground (cutaway) view: the click marks the EXACT cell
+# (the buried-vault pick unshifts through the same join the selection uses).
+# Both route into the sim's public order APIs (M4 law: order_dig/order_dig_cell).
+const INPUT_DIG_MODIFIER := KEY_CTRL  # the modified-order key (RA2 grammar)
+const INPUT_DIG_SURFACE_DEPTH := 12  # cells below row 0 a surface mark digs
+                                     # (§3.1 shallow+deep zone; well above bedrock row 30)
 
 func _input(event: InputEvent) -> void:
     # Handle selection, box-select drag, orders, control groups
@@ -1083,7 +1111,11 @@ func _input(event: InputEvent) -> void:
                 else:
                     _handle_box_select(_drag_start, _drag_end)
         elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-            _handle_move_order(event.position)
+            # INPUT_DIG_MODIFIER (CTRL) held = the modified order: DIG.
+            if event.ctrl_pressed or Input.is_key_pressed(INPUT_DIG_MODIFIER):
+                _handle_dig_order(event.position)
+            else:
+                _handle_move_order(event.position)
     elif event is InputEventMouseMotion and _drag_active:
         _drag_end = event.position
         var rect := Rect2(_drag_start, _drag_end - _drag_start).abs()
@@ -1230,6 +1262,48 @@ func _handle_move_order(screen_pos: Vector2) -> void:
         # Order every selected ant: one simulation order_move per ant
         for ant_id in _get_selected_ants():
             simulation.order_move(ant_id, target_pos)
+
+## CTRL+RMB (INPUT_DIG_MODIFIER): the DIG order — selected ants excavate.
+## Surface view: the pick marks the grid COLUMN nearest the click and the
+## ants dig DOWN from row 0 (INPUT_DIG_SURFACE_DEPTH). Underground view: the
+## pick marks the EXACT cell — the buried-vault hit unshifts to sim coords
+## through the same join as _handle_selection (world = bury + local; sim
+## x = world x − CUTAWAY_X_OFF − bury.x, sim z = the hit's depth below the
+## bury line). The sim owns the queue/assign law (M4 public API).
+func _handle_dig_order(screen_pos: Vector2) -> void:
+    if selected_ants.is_empty() or simulation == null:
+        return
+    var result = _ray_hit_ground(screen_pos)
+    if result.is_empty():
+        return
+    var hit: Vector3 = result.position
+    if _view_is_underground():
+        # Underground: one exact cell (grid row = the hit's depth below the
+        # vault's surface line, col = the hit's x in the vault's own frame).
+        var cell: Vector2i = simulation.dig_cell_at(
+            hit.x - CUTAWAY_X_OFF - CUTAWAY_BURY.x,
+            hit.y - CUTAWAY_BURY.y)
+        simulation.order_dig_cell(selected_ants.duplicate(), cell)
+    else:
+        # Surface: mark WHERE (the column under the click); ants dig DOWN.
+        var sim_x: float = hit.x
+        if SURFACE_3D:
+            sim_x -= CUTAWAY_X_OFF   # the colony strip's shared +32 frame
+        simulation.order_dig(selected_ants.duplicate(),
+            simulation.dig_column_at(sim_x), INPUT_DIG_SURFACE_DEPTH)
+
+## Screen point → live camera ray → ground/box hit dictionary (empty on miss).
+## The same pick _handle_selection and _handle_move_order ride.
+func _ray_hit_ground(screen_pos: Vector2) -> Dictionary:
+    var cam := get_viewport().get_camera_3d()
+    if cam == null:
+        return {}
+    var from = cam.project_ray_origin(screen_pos)
+    var to = from + cam.project_ray_normal(screen_pos) * 1000.0
+    var space_state = cam.get_world_3d().direct_space_state
+    var query = PhysicsRayQueryParameters3D.create(from, to)
+    query.collision_mask = 1  # Ground layer
+    return space_state.intersect_ray(query)
 
 var selected_ants: Array[int] = []
 

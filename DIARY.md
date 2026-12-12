@@ -297,3 +297,28 @@ commits from subdirs without their own repo.
 - **Deferred**: surface far-shading/mountain read (grey facets at
   distance — toon band vs shadow investigation), enemy-nest sim-offset
   mismatch (predates today), intro v2 on the surface camera.
+
+## 2026-12-12 (8) — TILT WIRED, NO LADDERS, POLYHAVEN SKY+GROUND, WEB BUILD
+- **The JOIN closed**: world_controller's ant projection now rides
+  SoilVolumeBuilder.cell_to_world — underground ants descend INTO the
+  screen on the bent slice (the Pandemonium read, spec §8). The pinned
+  x-assert moved to the cell-center law (37.5 not 37.0 — ants stand IN
+  their cells).
+- **NO LADDERS (owner directive)**: VaultDressing retires the ladder law
+  — shafts stay bare ("the ant itself is the ladder"). test_vault flips
+  to the no-ladder law. (My filter-based removal scarred the file twice —
+  total line + a match-branch orphan — both healed, 18 suites green.)
+- **ART (owner picks, PolyHaven CC0)**: sunset_meadow_path HDRI = the
+  dusk battlefield sky; rogland_clear_night HDRI banked for a night mode;
+  grass_medium_01 triplanar on the terrain (normal map, uv 48). Export
+  law applied to all five files (keep-mode raws; smoke 0 errors).
+- **Blender scenes intake**: cannon_01 (GEN-1 ANT ARTILLERY — owner
+  canon, LOL) + grass_ground .blends (PolyHaven CC0) for the Blender
+  scenes lane.
+- **README rewritten**: the arena vision, two modes, brain_v0, run
+  commands, tech stack.
+- **Battery**: 18 suites GREEN (adds test_dig_orders 116, test_vault 239,
+  test_surface3d 53, test_world_state 9). Windows + Web exports rebuilt
+  from the integrated tree.
+- **Deferred to P1 lane**: the chem radar (4 pheromones, relay law,
+  scout caste — spec §9, task #9); surface far-shading read.

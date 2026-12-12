@@ -336,7 +336,10 @@ func test_mode_split_underground_ant() -> void:
 	# An underground ant (sim z=-3 <= SURFACE_Z_EPS) projects INSIDE the
 	# buried block: y below the bury offset, within the block's extents.
 	var p: Vector3 = wc._project_ant_position(Vector3(5.0, 0.0, -3.0))
-	assert_near(p.x, 5.0 + WCScript.CUTAWAY_X_OFF + WCScript.CUTAWAY_BURY.x,
+	# PANDEMONIUM TILT law: the underground x rides the CELL CENTER on the
+	# bent slice ((cell+0.5)*CELL = 37.5), not the raw +32 offset — the ant
+	# stands in its cell, and the cell recedes with the bend (z follows).
+	assert_near(p.x, 37.5 + WCScript.CUTAWAY_BURY.x,
 		0.001, "test_underground_x_uses_vault_frame")
 	assert_near(p.z, WCScript.CUTAWAY_VIEW_Z + WCScript.CUTAWAY_BURY.z,
 		0.001, "test_underground_z_rides_ant_plane")

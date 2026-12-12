@@ -9,9 +9,10 @@ extends RefCounted
 ##               z=0, the cap-swell strips riding row 0 (the old cap
 ##               MultiMesh folds in here), and the three frame quads (left /
 ##               right / bottom cut faces, Z_DEPTH_CELLS deep).
-##   surface 1 — vault INTERIORS: per OPEN cell a back wall at z=-Z_DEPTH and
-##               one wall quad per solid neighbour, emitted from the open
-##               side only (a boundary is never double-emitted). Chambers
+##   surface 1 — vault INTERIORS: per OPEN cell a back wall Z_DEPTH_CELLS
+##               behind the (tilted) cut face and one wall quad per solid
+##               neighbour, emitted from the open side only (a boundary is
+##               never double-emitted). Chambers
 ##               (>= 2 open 4-neighbours, or a horizontal/vertical run of
 ##               >= 2 open cells) carry the bright CHAMBER_TINT; single-cell
 ##               tunnels stay dim (INTERIOR_DARKEN grey). Fallout-Shelter
@@ -20,9 +21,23 @@ extends RefCounted
 ##
 ## ONE MAPPING LAW: every world position routes through cell_to_world()
 ## (grid cell -> cell centre in metres); quad corners are averages of the
-## adjacent cell centres (_corner) plus depth/cap offsets. When the upcoming
-## Pandemonium bent-slice slice maps grid depth onto a receding z, this
-## function is the only place that changes.
+## adjacent cell centres (_corner) plus depth/cap offsets.
+##
+## PANDemonium TILT (spec "The world split"): the slice BENDS into depth.
+## Rows above TILT_START_ROW stay vertical (the turf / nest-mouth band);
+## deeper rows tilt by up to DEPTH_TILT_MAX_DEG, so a cell centre maps to
+##   (x·C, -(y·C)·cos θ, -(y·C)·sin θ·TILT_PUSH)
+## — down AND into the screen, θ growing with depth. Because every corner
+## derives from cell centres, one row band of the face is a planar
+## parallelogram (the y/z offset depends only on the grid row), so shared
+## corners, UV continuity and the winding law all survive the bend.
+## face_point() is the same mapping for fractional grid-corner coordinates —
+## ink, dressing and ant floors ride the identical bend.
+##
+## NORMALS: still the hardcoded per-family axes (NOT recomputed from the
+## tilted corners). At a 22° max tilt the shading error is small and the
+## toon banding hides it; if a visual gate disagrees, the fallback is
+## computing per-quad normals from the tilted corners (documented, allowed).
 ##
 ## UVs derive from the same corner positions (world / SOIL_TILE_M — FLOAT
 ## division; the int-division UV collapse is a named past bug).
@@ -40,6 +55,15 @@ const DigGridScript := preload("res://scripts/simulation/dig_grid.gd")
 
 # ---- block shape (cells) ---------------------------------------------------
 const Z_DEPTH_CELLS := 2.5   # diorama block thickness behind the cut face
+
+# ---- Pandemonium tilt (the bent slice) --------------------------------------
+# Rows <= TILT_START_ROW stay vertical (the turf / nest-mouth band: the nest
+# mouths and the first chambers read true); deeper rows bend up to
+# DEPTH_TILT_MAX_DEG at the bedrock, pushed TILT_PUSH of their depth INTO
+# the screen (how far depth recedes — tuned once, here).
+const DEPTH_TILT_MAX_DEG := 22.0
+const TILT_START_ROW := 6
+const TILT_PUSH := 0.55
 
 # ---- material / texture ----------------------------------------------------
 const SOIL_TILE_M := 8.0     # world metres per soil-bake UV tile (float law)
@@ -89,12 +113,44 @@ func _init() -> void:
 
 # ------------------------------------------------- the one mapping law ----
 
-## Grid cell -> world metres (cell CENTRE). Every corner the builder emits
-## derives from this function (via _corner + depth/cap offsets), so a future
-## bent-slice mapping is a one-function change.
+## Tilt angle of grid row `gy` (radians): 0 down to TILT_START_ROW, then
+## growing linearly to DEPTH_TILT_MAX_DEG at the bedrock. Out-of-grid rows
+## (cap corners above row 0, frame corners at DEPTH) clamp to the range.
+## Public: ant projection, camera bounds and the ink all share this law.
+static func tilt_angle(gy: int) -> float:
+	if gy <= TILT_START_ROW:
+		return 0.0
+	var t: float = clampf(
+		float(gy - TILT_START_ROW) / float(DigGridScript.DEPTH - TILT_START_ROW),
+		0.0, 1.0)
+	return deg_to_rad(DEPTH_TILT_MAX_DEG * t)
+
+
+## Grid cell -> world metres (cell CENTRE) — THE Pandemonium mapping:
+## down AND into the screen. Every corner the builder emits derives from
+## this function (via _corner + depth/cap offsets), so the bend propagates
+## through the whole mesh from this one function.
 static func cell_to_world(gp: Vector2i) -> Vector3:
-	return Vector3((gp.x + 0.5) * DigGridScript.CELL,
-		-(gp.y + 0.5) * DigGridScript.CELL, 0.0)
+	var c: float = DigGridScript.CELL
+	var a := tilt_angle(gp.y)
+	var half := (gp.y + 0.5) * c
+	return Vector3((gp.x + 0.5) * c,
+		-half * cos(a),
+		-half * sin(a) * TILT_PUSH)
+
+
+## Point on the CUT FACE at grid-corner coordinates (gx, gy in cells;
+## fractional allowed — the ink lines and dressing sit between corners).
+## Within one row band the face is a planar parallelogram (the y/z part of a
+## corner depends only on the grid row), so linear interpolation here lands
+## exactly on the mesh the builder emitted.
+static func face_point(gxf: float, gyf: float) -> Vector3:
+	var gx0 := floori(gxf)
+	var gy0 := floori(gyf)
+	var top := _corner(gx0, gy0)
+	var down := _corner(gx0, gy0 + 1) - top
+	return top + Vector3((gxf - float(gx0)) * DigGridScript.CELL, 0.0, 0.0) \
+		+ down * (gyf - float(gy0))
 
 
 ## Grid vertex shared by cells (x-1..x, y-1..y): the average of the four

@@ -20,13 +20,18 @@ extends Node3D
 ##   - Ink: tunnels are outlined by ONE merged black mesh built from every
 ##     open/solid boundary edge (the underground loop the tiles used to
 ##     skip), the turf line and cap tops, plus a cutaway frame on the
-##     left/right/bottom cut faces. The ink plane hugs the face (INK_Z 0.02;
-##     the block spans z <= 0) so it reads under the perspective camera.
+##     left/right/bottom cut faces. The ink rides the TILTED cut face
+##     (SoilVolumeBuilder.face_point — the same Pandemonium bend as the
+##     mesh) lifted INK_Z 0.02 toward the camera, so it hugs the bent slice.
 ##   - Rebuild = full mesh swap per dirty tick (take_dirty() already batches
 ##     a tick's carves; ~3k quads ≈ low-single-digit ms).
+##   - Vault dressing: Kenney Modular Cave Kit furniture on the carved
+##     regions (VaultDressing — floors/gates/ladders/trims, warm tinted),
+##     rebuilt with the soil per dirty tick.
 ##   - Side-profile ants: presentation props (NOT the sim's AntVisuals) —
 ##     3 dark spheres + 6 stub legs on one camera-facing plane, marching
-##     back/forth along carved horizontal runs with a leg bob.
+##     back/forth along carved horizontal runs with a leg bob (tunnel runs
+##     ride the bent floor line via the same mapping).
 ##
 ## Usage:
 ##   var view := UndergroundView.new(); add_child(view)
@@ -34,13 +39,17 @@ extends Node3D
 ##   grid.carve(x, y); view.update_cell(x, y)   # or view.rebuild_dirty()
 
 const DigGridScript := preload("res://scripts/simulation/dig_grid.gd")
-const SoilVolumeBuilderScript := preload("res://scripts/presentation/soil_volume_builder.gd")
+const SoilVolumeBuilderScript := preload(
+	"res://scripts/presentation/soil_volume_builder.gd")
+const VaultDressingScript := preload(
+	"res://scripts/presentation/vault_dressing.gd")
 
 const INK_Z := 0.02       # ink hugs the soil face plane — the diorama block
                           # spans z <= 0, so nothing pokes toward the camera
                           # (+Z side: the camera looks from +Z toward -Z,
                           # so +X reads right and the cutaway is not mirrored)
 const INK_T := 0.09       # ink line weight (m)
+const FRAME_LIFT := 0.25  # cutaway frame stubs rise this far above the line
 const GRASS_H := 0.32     # turf strip thickness (m)
 const ANT_SPEED := 1.4    # m/s along a tunnel
 const ANT_BOB_HZ := 7.0   # leg swing frequency
@@ -70,6 +79,7 @@ var _interior_mat: StandardMaterial3D
 var _grass_mm: MultiMesh
 var _mound_mm: MultiMesh
 var _ink_mi: MeshInstance3D
+var _vault_root: Node3D
 var _ants_root: Node3D
 var _ant_rigs: Array = []
 var _noise := FastNoiseLite.new()
@@ -100,6 +110,7 @@ func setup(dig_grid) -> void:
 	_build_mound_multimesh(W, C)
 	_build_surface_props(W, C)
 	_rebuild_ink()
+	_rebuild_vault()
 
 	_ants_root = Node3D.new()
 	_ants_root.name = "DemoAnts"
@@ -163,6 +174,7 @@ func rebuild_dirty() -> void:
 		_update_grass_column(x)
 	_refresh_mounds()
 	_rebuild_ink()
+	_rebuild_vault()
 
 
 ## Per-call refresh of one cell after grid.carve(x, y).
@@ -173,6 +185,19 @@ func update_cell(x: int, y: int) -> void:
 	_update_grass_column(x)
 	_refresh_mounds()
 	_rebuild_ink()
+	_rebuild_vault()
+
+
+## Re-dress the vault: the dressing derives from carve geometry only, so any
+## carve changes the plan. Rebuilding = free the root and re-place (the kit
+## templates are cached by NatureLoader, so this is cheap instantiation).
+func _rebuild_vault() -> void:
+	if _vault_root != null:
+		_vault_root.free()
+		_vault_root = null
+	if grid == null:
+		return
+	_vault_root = VaultDressingScript.dress(grid, self)
 
 
 func _update_grass_column(x: int) -> void:
@@ -354,8 +379,10 @@ func _solid(x: int, y: int) -> bool:
 ## Rebuild the boundary ink: every open cell (sky row included) inks its
 ## faces that touch solid earth — that is the surface line, every tunnel
 ## wall and recess opening in one merged mesh — plus the cutaway frame on
-## the grid's cut faces. The ink plane hugs the soil face (INK_Z 0.02; the
-## block spans z <= 0) so it reads under the perspective camera.
+## the grid's cut faces. The ink rides the TILTED cut face through
+## SoilVolumeBuilder.face_point (one mapping, one Pandemonium bend), lifted
+## INK_Z toward the camera; the block still spans z <= 0, so nothing pokes
+## toward the perspective camera.
 func _rebuild_ink() -> void:
 	var W: int = DigGridScript.WIDTH
 	var D: int = DigGridScript.DEPTH
@@ -371,17 +398,17 @@ func _rebuild_ink() -> void:
 		add_child(_ink_mi)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var ht := INK_T * 0.5
+	var ht := INK_T * 0.5 / C      # ink half-weight, in cells
+	var lift := FRAME_LIFT / C
 	# TURF LINE. The sky row inks the FLAT surface line where no turf cap
-	# rides above it.
+	# rides above it (grid line 0 is in the vertical band — z stays 0).
 	for x in range(W):
 		if grid.is_open(x, 0):
 			continue
 		if _cap_h(x) > 0.05:
 			continue
-		var left := x * C
-		var right := left + C
-		_ink_quad(st, left, -ht, right, ht)
+		_ink_face_quad(st, [_fp(x, -ht), _fp(x + 1, -ht),
+			_fp(x + 1, ht), _fp(x, ht)])
 	# UNDERGROUND BOUNDARIES. Every open grid cell inks its edges that touch
 	# solid earth — every tunnel silhouette and recess opening ring in the
 	# same merged mesh (the tile lips used to carry these; tiles retired).
@@ -390,48 +417,65 @@ func _rebuild_ink() -> void:
 		for x in range(W):
 			if not grid.is_open(x, y):
 				continue
-			var left := x * C
-			var right := left + C
-			var top := -y * C
-			var bot := -(y + 1) * C
 			if _solid(x + 1, y):
-				_ink_quad(st, right - ht, bot, right + ht, top)
+				_ink_face_quad(st, [_fp(x + 1 - ht, y), _fp(x + 1 + ht, y),
+					_fp(x + 1 + ht, y + 1), _fp(x + 1 - ht, y + 1)])
 			if _solid(x - 1, y):
-				_ink_quad(st, left - ht, bot, left + ht, top)
+				_ink_face_quad(st, [_fp(x - ht, y), _fp(x + ht, y),
+					_fp(x + ht, y + 1), _fp(x - ht, y + 1)])
 			if _solid(x, y + 1):
-				_ink_quad(st, left, bot - ht, right, bot + ht)
+				_ink_face_quad(st, [_fp(x, y + 1 - ht), _fp(x + 1, y + 1 - ht),
+					_fp(x + 1, y + 1 + ht), _fp(x, y + 1 + ht)])
 			if _solid(x, y - 1):
-				_ink_quad(st, left, top - ht, right, top + ht)
+				_ink_face_quad(st, [_fp(x, y - ht), _fp(x + 1, y - ht),
+					_fp(x + 1, y + ht), _fp(x, y + ht)])
 	# Undulating surface line: ink rides the cap tops, stepping where the
-	# swell changes (including the drop into a dug-open mouth).
+	# swell changes (including the drop into a dug-open mouth). The cap band
+	# is vertical (grid line 0 is above TILT_START_ROW), so the swell is a
+	# pure +y lift on the flat face.
 	for x in range(W):
 		var h := _cap_h(x)
 		if h <= 0.05:
 			continue
-		var left := x * C
-		var right := left + C
-		var top := h * C
-		_ink_quad(st, left, top - ht, right, top + ht)
+		var swell := Vector3(0, h * C, 0)
+		_ink_face_quad(st, [_fp(x, -ht) + swell, _fp(x + 1, -ht) + swell,
+			_fp(x + 1, ht) + swell, _fp(x, ht) + swell])
 		var hn: float = _cap_h(x + 1) if x + 1 < W else 0.0
 		if absf(hn - h) > 0.05:
-			var tn := hn * C
-			_ink_quad(st, right - ht, minf(top, tn), right + ht, maxf(top, tn))
-	# Cutaway frame: the left/right/bottom CUT faces of the block. (The top
-	# edge is the living surface line, already inked above.)
-	_ink_quad(st, -ht, 0.25, ht, -D * C - ht)                 # left cut
-	_ink_quad(st, W * C - ht, 0.25, W * C + ht, -D * C - ht)  # right cut
-	_ink_quad(st, -ht, -D * C - ht, W * C + ht, -D * C + ht)  # bottom cut
+			var swell_n := Vector3(0, hn * C, 0)
+			_ink_face_quad(st, [_fp(x + 1 - ht, 0) + swell,
+				_fp(x + 1 + ht, 0) + swell,
+				_fp(x + 1 + ht, 0) + swell_n,
+				_fp(x + 1 - ht, 0) + swell_n])
+	# Cutaway frame: the left/right/bottom CUT faces of the block, riding
+	# the bend band by band. (The top edge is the living surface line,
+	# already inked above; the stubs rise FRAME_LIFT into the sky band.)
+	for gy in range(D):
+		_ink_face_quad(st, [_fp(-ht, gy), _fp(ht, gy),
+			_fp(ht, gy + 1), _fp(-ht, gy + 1)])                         # left cut
+		_ink_face_quad(st, [_fp(W - ht, gy), _fp(W + ht, gy),
+			_fp(W + ht, gy + 1), _fp(W - ht, gy + 1)])                  # right cut
+	_ink_face_quad(st, [_fp(-ht, -lift), _fp(ht, -lift),
+		_fp(ht, 0), _fp(-ht, 0)])                                       # left stub
+	_ink_face_quad(st, [_fp(W - ht, -lift), _fp(W + ht, -lift),
+		_fp(W + ht, 0), _fp(W - ht, 0)])                                # right stub
+	_ink_face_quad(st, [_fp(-ht, D - ht), _fp(W + ht, D - ht),
+		_fp(W + ht, D + ht), _fp(-ht, D + ht)])                         # bottom cut
 	_ink_mi.mesh = st.commit()
 
 
-func _ink_quad(st: SurfaceTool, x0: float, y0: float, x1: float, y1: float) -> void:
-	var z := INK_Z
-	st.add_vertex(Vector3(x0, y0, z))
-	st.add_vertex(Vector3(x1, y0, z))
-	st.add_vertex(Vector3(x1, y1, z))
-	st.add_vertex(Vector3(x0, y0, z))
-	st.add_vertex(Vector3(x1, y1, z))
-	st.add_vertex(Vector3(x0, y1, z))
+## Point on the tilted cut face at grid-corner coordinates (gx, gy in cells;
+## fractional allowed), lifted INK_Z toward the camera — the ink follows the
+## same Pandemonium bend as the soil mesh (one mapping, one bend).
+func _fp(gxf: float, gyf: float) -> Vector3:
+	return SoilVolumeBuilderScript.face_point(gxf, gyf) + Vector3(0, 0, INK_Z)
+
+
+## One ink quad from four absolute face points (6 vertices; the ink material
+## is unshaded with cull disabled, so winding is free).
+func _ink_face_quad(st: SurfaceTool, p: Array) -> void:
+	for k in [0, 1, 2, 0, 2, 3]:
+		st.add_vertex(p[k])
 
 
 # ------------------------------------------------------ env + light ----
@@ -468,8 +512,12 @@ func add_demo_ants(n: int) -> void:
 	for i in range(n):
 		var run: Dictionary = runs[i % runs.size()]
 		var C: float = DigGridScript.CELL
+		# Ride the tilted floor line: world x is true across the bend, the
+		# y/z of the run's floor band come from the one mapping.
+		var floor_p: Vector3 = SoilVolumeBuilderScript.face_point(
+			float(run["x0"]) + 0.5, float(run["y"]) + 1.0)
 		_spawn_ant_walker(run["x0"] * C + 0.45, (run["x1"] + 1) * C - 0.45,
-			-(run["y"] + 1) * C, i, false)
+			floor_p.y, i, false, floor_p.z)
 
 
 ## Side-profile ants walking the SURFACE LINE (outside the nest mound),
@@ -484,7 +532,7 @@ func add_surface_ants(n: int) -> void:
 
 
 func _spawn_ant_walker(x_min: float, x_max: float, floor_y: float, i: int,
-		on_surface: bool) -> void:
+		on_surface: bool, floor_z := 0.0) -> void:
 	var C: float = DigGridScript.CELL
 
 	if _ant_body_mesh == null:
@@ -548,7 +596,7 @@ func _spawn_ant_walker(x_min: float, x_max: float, floor_y: float, i: int,
 				"phase": PI * float(li % 2)})
 			li += 1
 
-	root.position = Vector3(lerpf(x_min, x_max, 0.5), floor_y, 0.0)
+	root.position = Vector3(lerpf(x_min, x_max, 0.5), floor_y, floor_z)
 	root.scale = Vector3.ONE * ANT_SCALE
 	_ant_rigs.append({
 		"root": root, "legs": legs,
