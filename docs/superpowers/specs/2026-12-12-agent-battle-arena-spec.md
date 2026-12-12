@@ -149,3 +149,28 @@ the cutaway block is the buried diorama room you descend into).
 Jam implication: the 3D surface war is the jam build's headline visual
 (ants with guns on real terrain, RA2-selected); the vault is the base
 under it. Ship both modes in one executable.
+
+## 9. THE CHEM RADAR (owner, 12-12 — pheromone milestone P1)
+
+"the ants leave chemicals, 4 types. this becomes data: the four chems at
+different strengths make the data. a scout ant has good vision and makes
+good chem lines; all ants relay chems — it works on radios from the
+scent." Guns aim on ELEVATION + BEARING alone (simple fire control — the
+current flat-plane shot law already is this).
+
+- **PheromoneField**: 4 channels — FOOD (foragers returning home),
+  ENEMY (soldiers at threats), HOME (everyone near the nest), SCOUT
+  (the scout caste's long-range trail lines). Grid field over the map:
+  deposit on behavior, decay over time, slow diffusion.
+- **RELAY LAW**: every ant SENSING a chem re-emits a fraction of it —
+  scent-as-radio, signals hop ant-to-ant (not just diffusion).
+- **SCOUT caste**: sight (radar range) + deposit strength above stock;
+  "good vision, good chem lines".
+- **THE READ**: the 4 chem values under an ant (+ 2 gradient samples)
+  become brain inputs — the field IS the ant's vision (radar). This
+  fills the four `_ph` feature slots the brain seam already carries at
+  0.0.
+- **NN Simulator**: a chem-field layer (the four channels as overlay
+  heat) so humans watch the radar too.
+- Fire control: elevation + bearing only — no homing, no prediction
+  (canon).
