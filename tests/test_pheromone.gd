@@ -12,6 +12,7 @@ class_name TestPheromone
 ## identical seeded runs — same seed, identical field, tick for tick.
 
 const Pher := preload("res://scripts/simulation/pheromone_field.gd")
+const ColonyMapScript := preload("res://scripts/simulation/colony_map.gd")
 
 var test_count: int = 0
 var passed_count: int = 0
@@ -38,6 +39,9 @@ func run_tests() -> void:
 	test_field_diffusion_spreads_and_conserves()
 	test_read_gradient_points_at_scent()
 	test_relay_fraction_and_clamp()
+	test_relay_total_law_faint_scent_still_hops()
+	test_queen_commit_interval_and_registry()
+	test_queen_commit_determinism()
 	test_deposit_food_on_return_trail()
 	test_deposit_home_and_enemy()
 	test_deposit_scout_line_while_moving()
@@ -300,6 +304,112 @@ func test_relay_fraction_and_clamp() -> void:
 	assert_approx_equal(float(field.read(pos)[Pher.Channel.FOOD]), 0.6 + 2.0, 0.001, "test_relay_explicit_factor")
 	field.relay(pos, Pher.Channel.FOOD, 1000.0)
 	assert_approx_equal(float(field.read(pos)[Pher.Channel.FOOD]), Pher.PHER_MAX, 0.001, "test_relay_clamped_at_max")
+
+# --- 5b. THE TOTAL RELAY LAW (spec sec 12): no sense-minimum gate ----------
+## A whisper below PHER_SENSE_MIN must still hop. A lone worker stands on a
+## 0.05 FOOD whisper (a quarter of the old 0.2 gate), far from the nest so
+## nothing of its own can lay there; on its next staggered gate poll the old
+## law would have left the cell to decay alone. Under the total law the
+## rebroadcast lifts the cell back ABOVE the deposited whisper.
+func test_relay_total_law_faint_scent_still_hops() -> void:
+	var sim = _new_sim()
+	var colony = sim.add_colony(Vector3.ZERO, 0.0)  # granary 0: the queen stays quiet
+	var worker = _spawn(sim, colony, AntState.Caste.WORKER, Vector3(10, 0, 10))
+	# ~14 m from the nest: no HOME of its own, no sources to forage — the only
+	# thing that can touch this cell is the relay.
+	var whisper := 0.05
+	sim._physics_process(0.05)  # one tick materializes the bounds-sized field
+	sim.pheromones.deposit(worker.position, Pher.Channel.FOOD, whisper)
+	# The worker's gate poll is staggered by id: run exactly to its first poll.
+	var polls := 1
+	for k in range(1, Combat.THREAT_GATE_INTERVAL_TICKS + 1):
+		if (k + worker.id) % Combat.THREAT_GATE_INTERVAL_TICKS == 0:
+			polls = k
+			break
+	for i in range(polls):
+		sim._physics_process(0.05)
+	var read: float = float(sim.pheromones.read(worker.position)[Pher.Channel.FOOD])
+	assert_true(read > whisper + 0.001, "test_total_relay_lifts_a_whisper",
+		"whisper %.4f -> read %.4f (a gated relay would have decayed it)" % [whisper, read])
+	# ...and only a FRACTION hopped: the radio rebroadcasts, it does not shout.
+	assert_true(read < whisper + 0.02, "test_total_relay_lays_the_fraction",
+		"read %.4f" % read)
+
+# --- 5c. THE QUEEN'S PERMANENT MAP, WIRED (spec sec 12) --------------------
+## The sim opens an atlas per colony at add_colony and the queen archives on
+## QUEEN_COMMIT_INTERVAL: nothing is on the map before the first commit
+## boundary, the news heard at tick 60 lands with discovered_tick 60, and
+## nearest_known() reads it back. (The decode itself is pinned in
+## test_queen_map.gd; this pins THE WIRING.)
+
+## One news arrival: a foe-flagged §11 vector painted at a ring sample inside
+## the queen's QUEEN_SENSE_R, renewed every 20 ticks so it is still over the
+## archive law when her pass fires. Foe news archives on the flag alone.
+func _paint_news(field, at: Vector3) -> void:
+	field.deposit(at, Pher.Channel.FOOD, 3.0)    # 30% longitude
+	field.deposit(at, Pher.Channel.SCOUT, 6.2)   # 62% latitude
+	field.deposit(at, Pher.Channel.HOME, 0.5)
+	field.deposit(at, Pher.Channel.ENEMY, 5.0)   # 50% — a clear foe flag
+
+func test_queen_commit_interval_and_registry() -> void:
+	var sim = _new_sim()
+	var colony = sim.add_colony(Vector3.ZERO, 0.0)
+	assert_true(sim.colony_maps.has(colony.colony_id), "test_atlas_opens_at_add_colony")
+	assert_true(sim.colony_map(colony.colony_id).is_empty(), "test_fresh_atlas_is_empty")
+	assert_true(sim.nearest_known(colony.colony_id, ColonyMapScript.KIND_FOOD, Vector3.ZERO).is_empty(),
+		"test_nearest_known_empty_atlas_is_empty")
+	var news_at: Vector3 = colony.queen_ant.position + Vector3(3, 0, 0)
+	for t in range(60):  # internal ticks 0..59: no boundary crossed yet
+		if t % 20 == 0:
+			_paint_news(sim.pheromones, news_at)
+		sim._physics_process(0.05)
+	assert_true(sim.colony_map(colony.colony_id).is_empty(),
+		"test_no_commit_before_the_first_boundary",
+		"entries: " + str(sim.colony_map(colony.colony_id).size()))
+	sim._physics_process(0.05)  # internal tick 60: the queen's first archive pass
+	var map: Dictionary = sim.colony_map(colony.colony_id)
+	assert_true(map.size() >= 1, "test_queen_committed_at_tick_sixty")
+	# The foe-flagged news is on the atlas, heard at the boundary tick.
+	var foe_entry: Dictionary = {}
+	for key in map:
+		if bool(map[key]["foe"]):
+			foe_entry = map[key]
+			break
+	assert_true(not foe_entry.is_empty(), "test_foe_news_archived_on_the_flag")
+	assert_equal(int(foe_entry["discovered_tick"]), 60, "test_commit_tick_is_the_boundary")
+	var read_back: Dictionary = sim.nearest_known(
+		colony.colony_id, int(foe_entry["kind"]), colony.queen_ant.position)
+	assert_true(not read_back.is_empty(), "test_nearest_known_reads_the_atlas")
+	assert_true(Vector2(read_back["pos"]).distance_to(Vector2(foe_entry["pos"])) < 0.001,
+		"test_nearest_known_returns_the_entry")
+
+## One identical archive scenario (61 ticks, news renewed at t=0/20/40) — the
+## determinism gate's fixture.
+func _queen_map_scenario() -> Dictionary:
+	var sim = _new_sim()
+	var colony = sim.add_colony(Vector3.ZERO, 0.0)
+	var news_at: Vector3 = colony.queen_ant.position + Vector3(3, 0, 0)
+	for t in range(61):
+		if t % 20 == 0:
+			_paint_news(sim.pheromones, news_at)
+		sim._physics_process(0.05)
+	return sim.colony_map(colony.colony_id)
+
+func test_queen_commit_determinism() -> void:
+	var ma: Dictionary = _queen_map_scenario()
+	var mb: Dictionary = _queen_map_scenario()
+	assert_true(ma.size() >= 1, "test_queen_map_det_scenario_committed", "size=" + str(ma.size()))
+	assert_equal(ma.size(), mb.size(), "test_queen_map_determinism_same_size")
+	var keys_a: Array = ma.keys()
+	for i in range(keys_a.size()):
+		var ea: Dictionary = ma[keys_a[i]]
+		var eb: Dictionary = mb[keys_a[i]]
+		assert_equal(int(ea["kind"]), int(eb["kind"]), "test_queen_map_det_kind_" + str(i))
+		assert_equal(int(ea["discovered_tick"]), int(eb["discovered_tick"]), "test_queen_map_det_tick_" + str(i))
+		assert_equal(int(ea["confirmations"]), int(eb["confirmations"]), "test_queen_map_det_conf_" + str(i))
+		assert_equal(bool(ea["foe"]), bool(eb["foe"]), "test_queen_map_det_foe_" + str(i))
+		assert_approx_equal(Vector2(ea["pos"]).x, Vector2(eb["pos"]).x, 1e-9, "test_queen_map_det_x_" + str(i))
+		assert_approx_equal(Vector2(ea["pos"]).y, Vector2(eb["pos"]).y, 1e-9, "test_queen_map_det_y_" + str(i))
 
 # --- 6. Deposits: a RETURN-phase forager lays the FOOD trail --------------
 

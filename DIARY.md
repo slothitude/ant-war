@@ -402,3 +402,27 @@ commits from subdirs without their own repo.
   = holding-and-shooting, for real.
 - **Battery**: 24 suites ×2 GREEN (match_balance 52 new asserts).
   Windows + Web exports rebuilt; smoke 0 errors. Pushed.
+
+## 2026-12-13 (2) — THE CHEM LANGUAGE COMPLETE (P-INT)
+- **TOTAL RELAY**: the sense-min gate removed — every channel an ant
+  encounters is rebroadcast (owner: "all ants re-emit the 4 chems when
+  they encounter them"). A 0.05 whisper still hops.
+- **THE QUEEN'S PERMANENT MAP**: colony atlases opened per colony; the
+  queen commits every 60 ticks — news reaching her is archived (foe
+  flag alone commits). colony_map(id) + nearest_known(id, kind, from)
+  exposed. (Known quirk: the nest's own HOME saturation archives
+  phantom corner entries — decode-law tweak queued.)
+- **CHEMOTAXIS FORAGE — THE KILLER DEMO**: a forager with NO registered
+  source walks the scout's painted trail, DISCOVERS the source (the
+  registry gains it), collects a full 0.8 load, makes four round trips.
+  Control run without the trail: carry 0.00, displacement 0. THE
+  LOCATION WAS COMMUNICATED AND RECEIVED. Safety law: known sources
+  win; the radar is the fallback; a lying trail ends in a disciplined
+  return home after 600 search ticks.
+- **Carried-heading integration law**: a climb pointing straight against
+  the walker's heading is ignored that tick (the carrier's own relay
+  echo otherwise imprisons it in its current cell — debugged from
+  ping-pong traces). Silence ticks burn the give-up budget (no eternal
+  parking).
+- **Battery**: 24 suites ×2 GREEN (pheromone 108, chem_loop 20, nnscope
+  138). Windows + Web rebuilt, smoke 0 errors. Pushed.

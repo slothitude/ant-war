@@ -102,17 +102,176 @@ func _deposit_pheromones(ant: AntState) -> void:
 	if ant.caste == AntState.Caste.SCOUT and ant.velocity.length() > 0.1:
 		pheromones.deposit(pos, PheromoneFieldScript.Channel.SCOUT, DEPOSIT_SCOUT)
 
-## RELAY LAW (staggered with the threat gate): sample the four chems under the
-## ant; any channel above PHER_SENSE_MIN is rebroadcast at PHER_RELAY_FACTOR —
-## scent hops ant-to-ant as the carrier moves (the radio).
+## RELAY LAW — TOTAL (spec sec 12, owner: "all ants re-emit the 4 chems WHEN
+## THEY ENCOUNTER THEM"): sample the four chems under the ant and rebroadcast
+## EVERY channel it stands on at PHER_RELAY_FACTOR — no sense-minimum gate, a
+## whisper hops exactly like a shout. PHER_MAX still clamps the feedback loop
+## (the radio's limiter) and a zero channel lays nothing (deposit's own law).
+## Runs staggered with the threat gate: scent hops ant-to-ant as the carrier
+## moves (the radio).
 func _relay_pheromones(ant: AntState) -> void:
 	if pheromones == null:
 		return
 	var sensed: Dictionary = pheromones.read(ant.position)
 	for channel in sensed:
-		var strength: float = float(sensed[channel])
-		if strength > PheromoneFieldScript.PHER_SENSE_MIN:
-			pheromones.relay(ant.position, channel, strength)
+		pheromones.relay(ant.position, channel, float(sensed[channel]))
+
+# --- THE QUEEN'S PERMANENT MAP (spec sec 12, milestone P4) -------------------
+# The chem field is EPHEMERAL news (the 30-second law). This is what the news
+# is FOR: every QUEEN_COMMIT_INTERVAL ticks each colony's queen samples the
+# field around herself (ColonyMap.QUEEN_SAMPLES) and COMMITS every decoded
+# address the archive law accepts — scout paints -> relay carries -> queen
+# archives -> the colony navigates from the archived address. The map survives
+# scent death; `colony_maps` is keyed by colony_id and opened at add_colony.
+
+const ColonyMapScript = preload("res://scripts/simulation/colony_map.gd")
+const QUEEN_COMMIT_INTERVAL := 60  # ticks between the queen's archive passes
+
+var colony_maps: Dictionary = {}   # colony_id -> Dictionary (the permanent atlas)
+
+## The colony's atlas, read-only view ({} when the colony has none).
+func colony_map(colony_id: int) -> Dictionary:
+	return colony_maps.get(colony_id, {})
+
+## THE NAVIGATION READ over the queen's map: the entry of `kind` the colony
+## should walk to (ColonyMap.nearest — strongest-and-nearest wild-type score).
+## {} when nothing of that kind is on the atlas.
+func nearest_known(colony_id: int, kind: int, from: Vector3) -> Dictionary:
+	return ColonyMapScript.nearest(colony_maps.get(colony_id, {}), kind, from)
+
+## One archive pass: every living queen samples the field at her feet and
+## commits what her ears accept. A dead or missing queen hears nothing — her
+## atlas freezes exactly as it was (the record is permanent, news or not).
+func _queen_commit_maps() -> void:
+	if pheromones == null:
+		return
+	for colony in colonies.values():
+		var queen_ant: AntState = colony.queen_ant
+		if queen_ant == null or not queen_ant.is_alive:
+			continue
+		var map: Dictionary = colony_maps.get(colony.colony_id)
+		if map == null:
+			map = {}
+			colony_maps[colony.colony_id] = map
+		colony_maps[colony.colony_id] = ColonyMapScript.commit(
+			map, queen_ant.position, pheromones, world_bounds, tick_count)
+
+# --- CHEMOTAXIS FORAGE (spec sec 10 — the radar is the SEEK fallback) -------
+# SAFETY LAW: known sources win (the stock loop in _forage_seek runs first),
+# the radar is SECOND, the stall is LAST. A forager in SEEK_SOURCE with no
+# known source that hears the field walks the FOOD climb toward the
+# communicated location instead of standing. On arrival at the trail's rising
+# end it registers the discovery — but only if a REAL source stands there; a
+# climb that ends on nothing is abandoned after SCOUT_SEARCH_GIVE_UP ticks
+# (the trail lied) and the ant returns toward the nest.
+
+const ChemotaxisScript = preload("res://scripts/simulation/chemotaxis.gd")
+
+const ARRIVE_M := 1.5              # arrival: this close to the trail's peak cell
+const SCOUT_SEARCH_GIVE_UP := 600  # ticks of climbing with no find: the trail lied
+const CHEM_FIND_RADIUS := 3.0      # a real source inside this of the arrival is the find
+
+var field_sources: Dictionary = {}     # WORLD TRUTH: every real food entity (superset of food_sources)
+var _chem_peak: Dictionary = {}        # ant_id -> float (best FOOD read on the climb)
+var _chem_peak_pos: Dictionary = {}    # ant_id -> Vector3 (where the peak read stood)
+var _chem_search_ticks: Dictionary = {}  # ant_id -> int (ticks spent on the search)
+var _chem_heading: Dictionary = {}     # ant_id -> Vector3 (the walk's carried heading)
+
+## THE RADAR FALLBACK. `colony` supplies the give-up return target.
+func _chem_fallback(ant: AntState, colony, delta: float) -> void:
+	if pheromones == null:
+		_chem_stall(ant, delta)
+		return
+	var searching: bool = _chem_search_ticks.has(ant.id)
+	if not ChemotaxisScript.senses_signal(pheromones, ant.position):
+		# Silence: a forager that never heard anything keeps the stock stall;
+		# one mid-search (the trail died under it) keeps burning its budget —
+		# the climb it was on has led to nothing.
+		_chem_stall(ant, delta)
+		if searching:
+			_chem_count_or_give_up(ant, colony)
+		return
+	var climb: Vector3 = ChemotaxisScript.navigate(
+		pheromones, ant.position, PheromoneFieldScript.Channel.FOOD, ant.species)
+	if climb.length() <= 0.0:
+		# The tasked channel is dead air: a fresh forager keeps the stock
+		# stall; a searching one rides out the lull on its budget.
+		_chem_stall(ant, delta)
+		if searching:
+			_chem_count_or_give_up(ant, colony)
+		return
+	# THE WALK integrates the climb — the real ant's steering has momentum
+	# (chemotaxis.gd's own doc: the ant integrates the turn, it never about-
+	# faces on one sample). A climb pointing STRAIGHT BACK against the carried
+	# heading is the carrier's own relay echo standing on its cell — the walk
+	# holds its line through it instead of ping-ponging in place.
+	var heading: Vector3 = _chem_heading.get(ant.id, climb)
+	if climb.normalized().dot(heading.normalized()) < 0.0:
+		climb = heading
+	_chem_heading[ant.id] = climb
+	# Walk the climb: same steering shape as _seek_point, aimed up the gradient.
+	var desired: Vector3 = climb.normalized() * ant.max_speed * _speed_factor(ant)
+	var steer: Vector3 = desired - ant.velocity
+	steer = steer.limit_length(ant.acceleration * delta)
+	ant.velocity += steer
+	if ant.velocity.length() > 0.01:
+		var target_rot = Quaternion(Vector3.UP, ant.velocity.angle_to(Vector3.FORWARD))
+		ant.rotation = ant.rotation.slerp(target_rot, 10.0 * delta)
+	# The climb's books: track the strongest FOOD read and where it stood.
+	var read: float = float(pheromones.read(ant.position).get(
+		PheromoneFieldScript.Channel.FOOD, 0.0))
+	if read > float(_chem_peak.get(ant.id, -1.0)):
+		_chem_peak[ant.id] = read
+		_chem_peak_pos[ant.id] = ant.position
+	# ARRIVAL: standing on (or within ARRIVE_M of) the strongest cell the climb
+	# has shown — a rising-strength cell. A real source there is the find.
+	var peak_pos: Vector3 = _chem_peak_pos.get(ant.id, ant.position)
+	if ant.position.distance_to(peak_pos) <= ARRIVE_M and _chem_register_find(ant):
+		return
+	_chem_count_or_give_up(ant, colony)
+
+## One tick of the search budget. Past SCOUT_SEARCH_GIVE_UP the climb has led
+## to nothing — the trail lied — and the ant returns toward the nest.
+func _chem_count_or_give_up(ant: AntState, colony) -> void:
+	var climbed: int = int(_chem_search_ticks.get(ant.id, 0)) + 1
+	_chem_search_ticks[ant.id] = climbed
+	if climbed >= SCOUT_SEARCH_GIVE_UP:
+		_chem_clear(ant.id)
+		ant.set_task(AntState.Task.MOVE, colony.nest_position)
+
+## The stock stall, unchanged: no field, no climb — the forager stands.
+func _chem_stall(ant: AntState, delta: float) -> void:
+	ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+
+## THE DISCOVERY LAW (spec sec 12): arrival is real only if a REAL source
+## stands within CHEM_FIND_RADIUS. `field_sources` is world truth (every food
+## entity, known or not); `food_sources` is the registry the colony's stock
+## forage law reads. A truth-source here GAINS the registry (the find becomes
+## stock-law knowledge for everyone); an already-registered one just gets
+## locked on. Returns false when nothing real is there — keep climbing.
+func _chem_register_find(ant: AntState) -> bool:
+	var found = null
+	for source in field_sources.values():
+		if not source.is_usable():
+			continue
+		if ant.position.distance_to(source.position) > CHEM_FIND_RADIUS:
+			continue
+		found = source
+		break  # insertion order — deterministic first match
+	if found == null:
+		return false
+	if not food_sources.has(found.id):
+		food_sources[found.id] = found   # the source registry GAINS it
+	ant.food_source_id = found.id
+	_chem_clear(ant.id)
+	return true
+
+## Drop an ant's chem-climb books (found the source, the trail lied, or died).
+func _chem_clear(ant_id: int) -> void:
+	_chem_peak.erase(ant_id)
+	_chem_peak_pos.erase(ant_id)
+	_chem_search_ticks.erase(ant_id)
+	_chem_heading.erase(ant_id)
 
 # --- DIG ORDERS (slice SLICE-B): the missing RTS verb ------------------------
 # Task.DIG is real now: an ordered ant walks to its cell's cutaway position on
@@ -220,6 +379,13 @@ func _simulation_tick(delta: float) -> void:
 			colony.queen.tick(delta, colony)
 		colony.tick_brood(delta, self)
 		colony.tick_scout_lay(delta, tick_count)  # chem radar: the scout lay gate
+
+	# THE QUEEN'S PERMANENT MAP (P4): every QUEEN_COMMIT_INTERVAL ticks each
+	# queen archives the news her ears can hear — ephemeral scent becomes a
+	# permanent address. Deterministic: same field + same queen + same tick
+	# always commits the same atlas.
+	if tick_count > 0 and tick_count % QUEEN_COMMIT_INTERVAL == 0:
+		_queen_commit_maps()
 
 	# M3b enemy-AI will: each driver thinks on its own staggered cadence and
 	# reaches the world only through the public order/queen APIs (M4 law).
@@ -334,9 +500,12 @@ func _forage_seek(ant: AntState, colony, delta: float) -> void:
 			best_dist = d
 			best_id = source.id
 	if best_id < 0:
-		# Sub-floor: no candidates — keep phase, stand still.
-		ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+		# SAFETY LAW (spec sec 10): no candidates is NOT the end of the seek —
+		# the radar is the fallback. A live field is climbed toward the
+		# communicated location; silence keeps the old stall.
+		_chem_fallback(ant, colony, delta)
 		return
+	_chem_clear(ant.id)   # a known source won — any climb books are obsolete
 	ant.food_source_id = best_id
 	var source: FoodSource = food_sources[best_id]
 	if _seek_point(ant, source.position, delta, 0.5):
@@ -793,6 +962,7 @@ func _finalize_death(ant: AntState) -> void:
 	dead_ant_ids[ant.id] = true
 	_break_grip(ant)
 	_dig_clear(ant.id)   # a digger's queue dies with it
+	_chem_clear(ant.id)  # so does a climber's trail books
 	# Corpses become carrion entities — food the economy can forage (design 3.2).
 	var carrion: FoodSource = add_food_source(ant.position, Combat.carrion_amount(ant.caste), "carrion")
 	if ant.caste == AntState.Caste.QUEEN:
@@ -985,13 +1155,21 @@ func add_colony(nest_position: Vector3, starting_food: float = 0.0, granary_capa
 	colony.queen_ant = spawn_ant(AntState.Species.FIRE, AntState.Caste.QUEEN, nest_position, cid)
 	colony.queen_ant.nest_position = nest_position  # a retreating queen must know home
 	colonies[cid] = colony
+	colony_maps[cid] = {}   # THE QUEEN'S PERMANENT MAP: the atlas opens empty
 	return colony
 
-## Register a world food source (seeds etc. — data only; visuals are a projection).
-func add_food_source(position: Vector3, amount: float, kind: String = "seed") -> FoodSource:
+## Register a world food source (seeds etc. — data only; visuals are a
+## projection). `known` = the colony-facing registry gains it immediately
+## (stock forage candidates). known=false stages a REAL but undiscovered
+## source into field_sources (world truth) only — the chemotaxis discovery
+## law (spec sec 10/12) is what can put it into the registry later.
+func add_food_source(position: Vector3, amount: float, kind: String = "seed",
+		known: bool = true) -> FoodSource:
 	var source := FoodSource.new(next_food_source_id, position, amount, kind)
 	next_food_source_id += 1
-	food_sources[source.id] = source
+	field_sources[source.id] = source
+	if known:
+		food_sources[source.id] = source
 	return source
 
 ## M2 LAW spawn path — the ONLY way the colony produces an adult.

@@ -18,6 +18,14 @@ extends SceneTree
 ##             HOME at the nest, SCOUT along the sweep
 ##   INPUT   — the brain seam's chem features read the live field
 ##             (the radar IS what the neural nets see)
+##
+## THE KILLER DEMO (spec sec 10/12, chemotaxis forage): a painted FOOD trail
+## leads to a source the colony has NEVER registered. A fresh forager with no
+## known source reads the radar, walks the climb, arrives — and the discovery
+## law gains the registry: carry_food > 0. Plus the no-trail control (the
+## same forager, same hidden source, no paint: stock fallback, carry 0) and
+## the lying-trail law (600 ticks of climbing onto nothing sends the ant
+## home).
 
 const Pher := preload("res://scripts/simulation/pheromone_field.gd")
 const AntStateScript := preload("res://scripts/simulation/ant_state.gd")
@@ -30,6 +38,7 @@ var failed_tests: Array[String] = []
 func _initialize() -> void:
 	print("=== ANT WAR CHEM LOOP (end-to-end) ===")
 	run_loop()
+	run_killer_demo()
 	print("\n=== RESULTS ===")
 	print("passed %d/%d" % [passed_count, test_count])
 	if passed_count == test_count:
@@ -195,3 +204,120 @@ func run_loop() -> void:
 	_check(absf(c3.granary.food - replay_food) < 0.001,
 		"test_deterministic_replay",
 		"%.3f vs %.3f" % [c3.granary.food, replay_food])
+
+
+# === THE KILLER DEMO (chemotaxis forage, spec sec 10/12) ====================
+
+func run_killer_demo() -> void:
+	print("\n=== THE KILLER DEMO: a fresh forager reads the trail ===")
+	seed(20261213)
+	_killer_demo_run(true)
+	_killer_demo_run(false)
+	_trail_lies_run()
+
+## One demo run. painted=true lays a rising FOOD trail from the forager's
+## release point to the hidden source and renews it every 25 ticks (the
+## traffic keeps the 30-second news alive — and keeps the trail's RISE
+## readable over every carrier's own relay bump); painted=false is the
+## control — the same forager, the same hidden source, no paint at all.
+func _killer_demo_run(painted: bool) -> void:
+	var sim = load("res://scripts/simulation/ant_simulation.gd").new()
+	sim.tick_rate = 20.0
+	sim.world_bounds = Rect2(-50, -50, 100, 100)
+	root.add_child(sim)
+	var colony = sim.add_colony(Vector3.ZERO, 0.0)      # a quiet colony: no lays
+	colony.queen.lay_interval = 100000.0
+	# THE HIDDEN SOURCE: real food, NOT in the colony-facing registry — no
+	# stock-law candidate, unknown to the forager and its queen alike.
+	sim.add_food_source(Vector3(31, 0, 0), 60.0, "seed", false)
+	var forager = sim.spawn_ant(AntState.Species.FIRE, AntStateScript.Caste.WORKER,
+			Vector3(9, 0, 0), colony.colony_id)
+	forager.nest_position = colony.nest_position
+	sim.order_forage(forager.id)
+	# THE SCOUT'S PAINT: a FOOD line whose strength RISES toward the find —
+	# the field IS the communicated address. The rise is geometric (x1.4 per
+	# 2 m cell) so it stays legible under every carrier's own relay bump, and
+	# small enough that steady traffic never saturates the line flat.
+	var paint_cells: Array = []
+	for i in range(12):
+		paint_cells.append(Vector3(9.0 + 2.0 * float(i), 0.0, 0.0))
+	var paint_strength := func(i: int) -> float:
+		return 0.08 * pow(1.4, float(i))
+	var paint := func() -> void:
+		for i in range(12):
+			sim.pheromones.deposit(paint_cells[i], Pher.Channel.FOOD,
+					float(paint_strength.call(i)))
+	var max_carry := 0.0
+	var max_disp := 0.0
+	var ticks := 0
+	while ticks < 1500:
+		sim._physics_process(0.05)
+		ticks += 1
+		if painted and (ticks == 1 or ticks % 25 == 0):
+			paint.call()   # the paint lands once the field is live, then traffic renews it
+		max_carry = maxf(max_carry, float(forager.carry_food))
+		max_disp = maxf(max_disp, forager.position.distance_to(Vector3(9, 0, 0)))
+	if painted:
+		print("KILLER DEMO: find registered=%d, max carried %.2f, stored %.2f (ticks=%d)"
+				% [sim.food_sources.size(), max_carry,
+				colony.granary.total_deposited, ticks])
+		_check(sim.food_sources.size() == 1,
+			"test_killer_demo_registry_gained_the_find",
+			"registry=%d (the discovery law must gain the unknown source)" % sim.food_sources.size())
+		_check(max_carry > 0.3, "test_killer_demo_carry_seen",
+			"max carried %.2f" % max_carry)
+		_check(colony.granary.total_deposited > 0.3, "test_killer_demo_stored",
+			"stored %.2f" % colony.granary.total_deposited)
+	else:
+		_check(sim.food_sources.is_empty(), "test_control_registry_stays_empty",
+			"registry=%d (no trail, no discovery)" % sim.food_sources.size())
+		_check(max_carry == 0.0, "test_control_carry_stays_zero",
+			"max carried %.3f" % max_carry)
+		_check(max_disp < 2.0, "test_control_forager_stalls",
+			"max displacement %.2f m" % max_disp)
+	sim.queue_free()
+
+## THE TRAIL LIED: a rising FOOD line that ends on NOTHING. The fallback
+## climbs it — and after SCOUT_SEARCH_GIVE_UP (600) ticks of climbing the ant
+## abandons the lie and returns toward the nest.
+func _trail_lies_run() -> void:
+	var sim = load("res://scripts/simulation/ant_simulation.gd").new()
+	sim.tick_rate = 20.0
+	sim.world_bounds = Rect2(-50, -50, 100, 100)
+	root.add_child(sim)
+	var colony = sim.add_colony(Vector3.ZERO, 0.0)
+	colony.queen.lay_interval = 100000.0
+	var forager = sim.spawn_ant(AntState.Species.FIRE, AntStateScript.Caste.WORKER,
+			Vector3(9, 0, 0), colony.colony_id)
+	forager.nest_position = colony.nest_position
+	sim.order_forage(forager.id)
+	var paint_cells: Array = []
+	for i in range(12):
+		paint_cells.append(Vector3(9.0 + 2.0 * float(i), 0.0, 0.0))
+	var paint_strength := func(i: int) -> float:
+		return 0.08 * pow(1.4, float(i))
+	var paint := func() -> void:
+		for i in range(12):
+			sim.pheromones.deposit(paint_cells[i], Pher.Channel.FOOD,
+					float(paint_strength.call(i)))
+	var saw_give_up := false
+	var home_dist_at_give_up := -1.0
+	var ticks := 0
+	while ticks < 1000:
+		sim._physics_process(0.05)
+		ticks += 1
+		if ticks == 1 or ticks % 25 == 0:
+			paint.call()   # keep the lie alive while it is being followed
+		if not saw_give_up and int(forager.task) == int(AntState.Task.MOVE) \
+				and forager.target is Vector3 \
+				and (forager.target as Vector3).distance_to(colony.nest_position) < 0.001:
+			saw_give_up = true
+			home_dist_at_give_up = forager.position.distance_to(colony.nest_position)
+	_check(saw_give_up, "test_trail_lies_give_up_orders_home",
+		"no MOVE-home order after %d ticks" % ticks)
+	_check(home_dist_at_give_up > 15.0, "test_trail_lies_gave_up_far_from_home",
+		"home dist at give-up %.1f m" % home_dist_at_give_up)
+	_check(forager.position.distance_to(colony.nest_position) < 2.0,
+		"test_trail_lies_ant_walked_home",
+		"final home dist %.2f m" % forager.position.distance_to(colony.nest_position))
+	sim.queue_free()
