@@ -248,7 +248,7 @@ static func generate_terrain(wc) -> void:
 	# one grass tile per 0.5 m — a natural grass-carpet read up close, and
 	# the far edge (100 m) still samples mip 10 of 11 (texel ≈ 0.24 mm),
 	# so REAL texels survive to the horizon under the anisotropic filter.
-	gmat.uv1_scale = Vector3(2.0, 2.0, 2.0)
+	gmat.uv1_scale = Vector3(0.4, 0.4, 0.4)  # GROUND_TILE: one 2.5 m repeat — uv 2 magnified the tile into bilinear blur (owner: "antialiasing"; uv 48 shimmered)
 	gmat.uv1_triplanar = true
 	gmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	wc.terrain_mesh.material_override = gmat
@@ -305,17 +305,17 @@ static func scatter_nature(wc) -> void:
 	var plan := [
 		[[MK + "CommonTree_2.gltf", MK + "CommonTree_3.gltf",
 			MK + "CommonTree_5.gltf", KK + "Tree_1_A_Color1.gltf",
-			KK + "Tree_2_B_Color1.gltf"], 18, 8.0, 14.0, 22.0],
+			KK + "Tree_2_B_Color1.gltf"], 18, 8.0, 14.0, 22.0, true],
 		[[MK + "TwistedTree_3.gltf", MK + "TwistedTree_1.gltf"],
-			2, 12.0, 18.0, 38.0],
-		[[MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf"], 5, 9.0, 15.0, 26.0],
+			2, 12.0, 18.0, 38.0, true],
+		[[MK + "DeadTree_1.gltf", MK + "DeadTree_2.gltf"], 5, 9.0, 15.0, 26.0, true],
 		[[MK + "Bush_Common_Flowers.gltf", MK + "Bush_Common.gltf"],
-			26, 1.6, 3.4, 12.0],
+			26, 1.6, 3.4, 12.0, true],
 		[[KK + "Bush_1_A_Color1.gltf", KK + "Bush_2_C_Color1.gltf",
-			KK + "Bush_4_A_Color1.gltf"], 18, 0.9, 2.2, 10.0],
+			KK + "Bush_4_A_Color1.gltf"], 18, 0.9, 2.2, 10.0, true],
 		[[MK + "Grass_Common_Tall.gltf", MK + "Grass_Wispy_Tall.gltf"],
 			90, 1.4, 3.2, 0.0],
-		[[MK + "Fern_1.gltf"], 8, 2.0, 3.6, 14.0],
+		[[MK + "Fern_1.gltf"], 8, 2.0, 3.6, 14.0, true],
 		[[MK + "Mushroom_Common.gltf", MK + "Mushroom_Laetiporus.gltf"],
 			16, 0.5, 1.6, 6.0],
 		[[MK + "Rock_Medium_1.gltf", MK + "Rock_Medium_2.gltf",
@@ -332,6 +332,7 @@ static func scatter_nature(wc) -> void:
 		var h_min: float = entry[2]
 		var h_max: float = entry[3]
 		var keep_out: float = entry[4]
+		var soft: bool = entry.size() > 5 and entry[5]   # foliage rows: soft shading, no slate bands
 		for i in range(count):
 			var path: String = pal[rng.randi_range(0, pal.size() - 1)]
 			var pos := Vector3.ZERO
@@ -342,7 +343,8 @@ static func scatter_nature(wc) -> void:
 					break
 			pos.y = wc.get_height_at(pos)
 			NatureLoader.spawn(nature_root, path, pos,
-				rng.randf_range(h_min, h_max), rng.randf_range(0.0, 360.0))
+				rng.randf_range(h_min, h_max), rng.randf_range(0.0, 360.0),
+				true, soft)
 
 
 # --------------------------------------------------------------- fauna ----

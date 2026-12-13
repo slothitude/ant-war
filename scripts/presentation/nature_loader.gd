@@ -19,6 +19,12 @@ extends Object
 
 static var _templates := {}
 
+# OUTLINE LAW (owner 12-13: "the outline seems too thin"): ink is measured
+# in WORLD metres and re-widened per spawn — template widths live in asset
+# units, and spawn() rescales instances (a 65 m-native tree squeezed to
+# 12 m carried its ink down to a hair — named past bug).
+const OUTLINE_WORLD_WIDTH := 0.04   # owner-tuned: 0.1 too thick, hair too thin
+
 const MEGAKIT := "res://assets/megakit/glTF/"
 const KAYKIT := "res://assets/kaykit/KayKit_Forest_Nature_Pack_1.0_FREE/Assets/gltf/"
 
@@ -50,9 +56,10 @@ static func _aabb_of(node: Node3D, xform: Transform3D) -> AABB:
 	return result
 
 
-static func template(path: String) -> Node3D:
-	if _templates.has(path):
-		return _templates[path]
+static func template(path: String, soft_toon: bool = false) -> Node3D:
+	var cache_key := path if not soft_toon else path + "?soft"
+	if _templates.has(cache_key):
+		return _templates[cache_key]
 	# Import-pipeline load (pck-safe in exports; raw-file GLTFDocument parsing
 	# needed globalize_path, which bypasses the pck — named past bug class).
 	var packed: PackedScene = load(path)
@@ -69,8 +76,8 @@ static func template(path: String) -> Node3D:
 	# Outline width scales with the asset's own units (KayKit ~0.3m models
 	# vs MegaKit ~7m trees) so the line weight reads the same on screen.
 	var dim: float = maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
-	_xiii_pass(scene, clampf(dim * 0.02, 0.004, 0.25))
-	_templates[path] = scene
+	_xiii_pass(scene, clampf(dim * 0.02, 0.004, 0.25), soft_toon)
+	_templates[cache_key] = scene
 	return scene
 
 
@@ -78,15 +85,22 @@ static var _outline_shader: Shader
 
 
 ## XIII toon banding on a StandardMaterial3D (keeps textures/colors).
-static func toonify(mat: Material) -> void:
+## soft=true = FOLIAGE mode (owner 12-13: "the trees look bad, lots of
+## gray"): no hard toon band (the dark band read as slate on big
+## canopies), per-pixel shading with a warm brightness lift instead —
+## the ink outline still carries the XIII read.
+static func toonify(mat: Material, soft: bool = false) -> void:
 	var sm := mat as StandardMaterial3D
 	if sm == null:
 		return
-	sm.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	if not soft:
+		sm.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
 	sm.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	sm.rim_enabled = true
-	sm.rim = 0.22   # softened: 0.3 rim at 8-14 m tree scale read as slate edges
+	sm.rim = 0.22
 	sm.rim_tint = 0.5
+	if soft:
+		sm.albedo_color = sm.albedo_color * Color(1.14, 1.16, 1.05)
 
 
 ## Add an inverted-hull outline twin under a mesh (same mesh, black shell).
@@ -107,7 +121,8 @@ static func add_outline(mi: MeshInstance3D, width: float) -> void:
 
 
 ## Toon + outline every mesh under the template root.
-static func _xiii_pass(root: Node3D, width: float) -> void:
+static func _xiii_pass(root: Node3D, width: float,
+		soft_toon: bool = false) -> void:
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi: MeshInstance3D = node
 		if mi.mesh == null:
@@ -115,7 +130,7 @@ static func _xiii_pass(root: Node3D, width: float) -> void:
 		for s in range(mi.mesh.get_surface_count()):
 			var m: Material = mi.get_active_material(s)
 			if m != null:
-				toonify(m)
+				toonify(m, soft_toon)
 				mi.set_surface_override_material(s, m)
 		add_outline(mi, width)
 
@@ -155,14 +170,21 @@ static func _ensure_collider(tmpl: Node3D) -> void:
 ## Spawn a duplicate of the asset scaled so its height (Y extent) equals
 ## target_h metres. Returns the instanced root, already parented.
 static func spawn(parent: Node3D, path: String, pos: Vector3, target_h: float,
-		yaw_deg: float = -1.0, uniform := true) -> Node3D:
-	var tmpl := template(path)
+		yaw_deg: float = -1.0, uniform := true, soft_toon: bool = false) -> Node3D:
+	var tmpl := template(path, soft_toon)
 	if tmpl == null:
 		return null
 	var inst: Node3D = tmpl.duplicate()
 	var aabb: AABB = tmpl.get_meta("aabb")
 	var s: float = (target_h / max(aabb.size.y, 0.0001)) if uniform else 1.0
 	inst.scale = Vector3.ONE * s
+	# Re-widen the ink to the world law: the template's widths are in asset
+	# units and instance scaling multiplies them visually, so divide out the
+	# spawn scale — every prop reads the same bold line on screen.
+	for twin in inst.find_children("Outline", "MeshInstance3D", true, false):
+		if twin.material_override is ShaderMaterial:
+			twin.material_override.set_shader_parameter(
+				"width", OUTLINE_WORLD_WIDTH / s)
 	# Sit on the ground: lift so the model's AABB bottom (its min-y corner,
 	# whatever convention the pack used) lands exactly on pos.y.
 	inst.position = pos + Vector3(0, -aabb.position.y * s, 0)
