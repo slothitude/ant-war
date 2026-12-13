@@ -376,3 +376,29 @@ commits from subdirs without their own repo.
   uncompressed via headless Blender (runtime decode declined it).
   BOTH exports rebuilt: Windows + Web, smoke ZERO errors.
 - **Battery**: 21 suites ×2 GREEN. Pushed to GitHub.
+
+## 2026-12-13 — WAR BALANCE: matches become wars
+- **The diagnosis (5 seeds, tick-traced)**: the old arena died at t=1 —
+  BOTH ColonyAIs launched an all-in raid with every founding soldier
+  (threshold met at spawn), contact at 4.5 s, the grind decided by
+  micro-noise, then a zombie mop-up (queenless husks running past
+  budget, winner broke).
+- **The rebalance (colony_ai.gd, constants-not-magic)**: FORAGE WINDOW
+  (WAR_MIN_TICKS 1800 — no raids before 90 s), HOME GUARD (raids
+  march at 0.6× strength — probes repelled, wars run ROUNDS), SIEGE
+  COMMIT (100 ticks holding the enemy bell ear calls the guard in),
+  QUEEN LAST STAND (breach pounces the whole guard onto the intruder),
+  FIGHTING DEFENSE (hunt orders — the single biggest fix), PROBE
+  DISCIPLINE (sub-half-strength recalls + regroups), MOP-UP HUNT (no
+  more zombie husks). Match runner: nests spread −26/+26 (52 m),
+  food between, seed-parity founder boot (the fair coin).
+- **THE RESULT (5 seeds)**: forage phase (both sides bank 28–67 food
+  by t=900) → first raid t=1801 → raid rounds → sieges both ways →
+  verdicts 3.6–5.9 MINUTES, winner variety A×2/B×2/tiebreak.
+  test_match_balance 52 asserts.
+- **BUG FOUND BY THE LANE, FIXED BY ME**: DEFEND soldiers could never
+  fire — should_fire demanded ATTACK while the tank law stopped
+  defenders from chasing (defense statues). Now DEFEND + rifle band
+  = holding-and-shooting, for real.
+- **Battery**: 24 suites ×2 GREEN (match_balance 52 new asserts).
+  Windows + Web exports rebuilt; smoke 0 errors. Pushed.

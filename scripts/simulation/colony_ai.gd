@@ -118,18 +118,20 @@ const WAR_PRESS_CONFIDENCE: float = 2.0
 const WAR_RECALL_CONFIDENCE: float = 3.0
 const DEFEND_ALARM_CONFIDENCE: float = 2.5
 ## After the home alarm bell goes quiet, the colony keeps the peace this long
-## (30 s at 20 Hz) before the WAR bucket plans a NEW conquest raid. A defense
+## (60 s at 20 Hz) before the WAR bucket plans a NEW conquest raid. A defense
 ## must not become a conquest: the squad that just repelled a raider holds its
 ## post at home instead of marching on a passive neighbor as the sequel (the
 ## defense law: soldiers END the fight within recall distance of home). Active
 ## raids are untouched — press and recall run on their own laws; only a fresh
-## launch from peace waits out the quiet period. VALUE (war-balance lane,
-## 12-13): 1200 ticks (the old 60 s) plus the regroup clock made raid rounds
-## land every 70-90 s and matches ran to the 6-minute budget with both queens
-## standing (the tick trace: 3-4 launches per side, none decisive). 600 ticks
-## puts war rounds on a 45-60 s cadence — a 3-round war still fits the
-## 2-6 minute match window with margin.
-const WAR_QUIET_AFTER_ALARM_TICKS: int = 600
+## launch from peace waits out the quiet period. PACE NOTE (war-balance lane,
+## 12-13): this clock is pinned at 1200 on purpose — the m3b defense suite's
+## 1200-tick window is sized around it (a 600 value let a rebuilt colony
+## launch a conquest INSIDE that window and annihilate its "passive" dummy,
+## which the m3b law forbids: test_defends_home_alarm pins no-verdict). War
+## rounds therefore land every 70-90 s; the forage window + mop-up + hunt
+## laws carry the pacing instead, and arena matches resolve in the 2-6
+## minute band with the longer clock (measured 5012-7077 ticks, 5 seeds).
+const WAR_QUIET_AFTER_ALARM_TICKS: int = 1200
 
 ## THE FORAGE WINDOW (war-balance lane, 12-13): no FRESH conquest raid may
 ## launch before this tick — both economies must build before the first
@@ -515,12 +517,13 @@ func _raid_squad(soldiers: Array, total_war: bool = false) -> Array:
 	return soldiers.slice(guard_size)
 
 ## THE SIEGE COMMIT (war-balance lane): the raid squad holding ground inside
-## the enemy's walls (Combat.DEFEND_NEST_RADIUS of its nest — the breach
-## radius the last stand reads) for SIEGE_COMMIT_TICKS calls the home guard
-## in — probe first, siege only what is being won. The probe's clock resets
-## whenever the squad is pushed off the walls. Committed guards join the
-## raid roster (they press and recall with it from then on); ants already
-## gripping a target are left to their fight.
+## the enemy's BELL EAR (Combat.ALARM_RADIUS of its nest — see SIEGE_COMMIT_
+## TICKS for why the line is the bell ear, not the 5 m breach radius) for
+## SIEGE_COMMIT_TICKS calls the home guard in — probe first, siege only what
+## is being won. The probe's clock resets whenever the squad is pushed off
+## the line. Committed guards join the raid roster (they press and recall
+## with it from then on); ants already gripping a target are left to their
+## fight.
 func _run_siege_commit(target, soldiers: Array) -> void:
 	var inside := false
 	for ant_id in raid_squad_ids:
@@ -705,10 +708,15 @@ func _run_defense() -> void:
 			if _needs_defense_order(s, defend_point, post_radius):
 				_act("order_defend", int(s.id), {"position": defend_point, "reason": reason})
 			# THE OPERATIVE ORDER (fighting-defense fix): attack-move onto the
-			# threat so the soldier ENGAGES and fights on its own sight. An
-			# ant already marching this exact hunt is left alone (no spam).
+			# threat so the soldier ENGAGES and fights on its own sight. The
+			# reason cites the law that ordered it (the last stand cites
+			# itself; a plain alarm answer hunts under "hunt"). An ant already
+			# marching this exact hunt is left alone (no spam).
 			if _needs_hunt_order(s, hunt_point):
-				_act("order_attack_move", int(s.id), {"position": hunt_point, "reason": "hunt"})
+				_act("order_attack_move", int(s.id), {
+					"position": hunt_point,
+					"reason": "last_stand" if last_stand else "hunt",
+				})
 		if breach_point != null:
 			for w in _living_caste(AntState.Caste.WORKER):
 				if w.task == AntState.Task.FORAGE:
@@ -747,14 +755,6 @@ func _breach_point():  # Variant: Vector3 or null
 	if best != null:
 		return best.position
 	return null
-
-## The queen's own cell — where the last stand forms (read-only observation).
-## Falls back to the nest once the queen body is gone: nothing left to die
-## around, so the post collapses back to the granary door.
-func _queen_cell() -> Vector3:
-	if colony.queen_ant != null and colony.queen_ant.is_alive:
-		return colony.queen_ant.position
-	return colony.nest_position
 
 ## Whether this soldier still needs a defense order onto `point`.
 ## `post_radius` is the tolerance: an ant already holding a post within the

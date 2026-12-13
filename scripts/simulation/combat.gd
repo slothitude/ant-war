@@ -177,7 +177,10 @@ static func decide_threat(ant: AntState, threat: AntState) -> int:
 static func should_fire(ant: AntState, target_dist: float, tick_count: int) -> bool:
 	if ant.caste != AntState.Caste.SOLDIER:
 		return false  # workers/queen never fire (owner law: soldiers get GUNS)
-	if ant.task != AntState.Task.ATTACK:
+	# TANK LAW (defend-and-fire): DEFEND soldiers hold the post and SHOOT —
+	# the old ATTACK-only gate made the threat gate's _try_fire dead code
+	# for defenders, so holding ants were statues (named past bug).
+	if ant.task != AntState.Task.ATTACK and ant.task != AntState.Task.DEFEND:
 		return false
 	if target_dist > RANGED_RANGE:
 		return false  # beyond rifle range: keep closing
