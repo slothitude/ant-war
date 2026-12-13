@@ -1,14 +1,59 @@
 {
+  "demo-agent": {
+    "draws": 0,
+    "dynasty": "demo-agent",
+    "elo": 1516.0,
+    "generation": 0,
+    "losses": 0,
+    "parent": null,
+    "wins": 1
+  },
+  "feed-demo": {
+    "draws": 0.0,
+    "dynasty": "feed-demo",
+    "elo": 1516.0,
+    "generation": 0.0,
+    "losses": 0.0,
+    "parent": null,
+    "wins": 1.0
+  },
+  "feed-rival": {
+    "draws": 0.0,
+    "dynasty": "feed-rival",
+    "elo": 1484.0,
+    "generation": 0.0,
+    "losses": 1.0,
+    "parent": null,
+    "wins": 0.0
+  },
   "firehill": {
     "draws": 0.0,
     "elo": 1543.74713363361,
     "losses": 0.0,
-    "wins": 3
+    "wins": 3.0
+  },
+  "firehill-sample": {
+    "draws": 0.0,
+    "dynasty": "firehill-sample",
+    "elo": 1513.99594989072,
+    "generation": 0.0,
+    "losses": 0.0,
+    "parent": null,
+    "wins": 1.0
   },
   "stock": {
     "draws": 0.0,
-    "elo": 1456.25286636639,
-    "losses": 3,
+    "elo": 1442.25691647567,
+    "losses": 4.0,
     "wins": 0.0
+  },
+  "stock-rival": {
+    "draws": 0,
+    "dynasty": "stock-rival",
+    "elo": 1484.0,
+    "generation": 0,
+    "losses": 1,
+    "parent": null,
+    "wins": 0
   }
 }

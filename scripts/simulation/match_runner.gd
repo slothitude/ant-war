@@ -398,19 +398,37 @@ func _deaths_of_colony(sim, deaths: Array, colony_id: int) -> int:
 	return count
 
 
-# --- THE LADDER (spec sec 4 v0): ELO over ladder.json ------------------------
+# --- THE LADDER (spec sec 4 v0 + sec 14 lineages): ELO over ladder.json ------
+#
+# Each entry is {"elo", "wins", "losses", "draws"} (THE RANK, untouched) plus
+# the LINEAGE (sec 14: the ladder ranks the living, lineages tell the story):
+#   "parent"     — the parent brain's NAME, or null for a founder
+#   "generation" — 0 = founder; a child is its parent's generation + 1
+#   "dynasty"    — inherited from the parent; a founder's dynasty is its own
+#                  name, so two differently named brains of one line share
+#                  one dynasty key and the evolution of successful minds is
+#                  readable history, not just a scoreboard.
+# The parent must ALREADY be on the ladder (a parent is a previous
+# generation); an unknown / self-declared parent falls back to the founder
+# law with a push_warning, never a rejection — an old ladder without
+# lineage keys keeps working and its entries simply register fresh with the
+# founder law when first seen.
 
 ## One ELO update + save. Entries are created at 1500 on first sight;
-## winner is "A", "B" or "draw". Returns the new ladder. Unknown verdicts
-## leave the ladder untouched (push_error, no save).
+## winner is "A", "B" or "draw". parent_a / parent_b (optional, spec sec 14)
+## are each side's declared parent brain name; they resolve at FIRST
+## REGISTRATION only — an entry already on the ladder never re-stamps its
+## lineage. Returns the new ladder. Unknown verdicts leave the ladder
+## untouched (push_error, no save).
 static func ladder_update(ladder_path: String, name_a: String, name_b: String,
-		winner: String, k: float = 32.0) -> Dictionary:
+		winner: String, k: float = 32.0, parent_a: String = "",
+		parent_b: String = "") -> Dictionary:
 	if winner != "A" and winner != "B" and winner != "draw":
 		push_error("MatchRunner.ladder_update: unknown winner \"%s\" (want A/B/draw) — ladder untouched" % winner)
 		return load_ladder(ladder_path)
 	var ladder: Dictionary = load_ladder(ladder_path)
-	_register(ladder, name_a)
-	_register(ladder, name_b)
+	_register(ladder, name_a, parent_a)
+	_register(ladder, name_b, parent_b)
 	var elo_a: float = float(ladder[name_a]["elo"])
 	var elo_b: float = float(ladder[name_b]["elo"])
 	var expected_a: float = 1.0 / (1.0 + pow(10.0, (elo_b - elo_a) / 400.0))
@@ -456,7 +474,33 @@ static func save_ladder(ladder_path: String, ladder: Dictionary) -> bool:
 	return true
 
 
-static func _register(ladder: Dictionary, entry_name: String) -> void:
+## First sight of a brain: create its entry with the founder lineage law
+## (parent null, generation 0, dynasty = own name), then re-resolve when the
+## declared parent IS on the ladder — the child inherits the parent's
+## dynasty and takes generation + 1. A declared parent that is absent (or
+## the brain naming itself as parent) keeps the founder law with a warning:
+## a lineage must trace through real entries, never through a guess.
+## Legacy entries (a pre-lineage ladder) keep whatever they carry; when such
+## an entry acts as a parent, its missing keys read as founder defaults.
+static func _register(ladder: Dictionary, entry_name: String,
+		parent_name: String = "") -> void:
 	if ladder.has(entry_name):
+		return  # already ranked: ELO and lineage stay as they are
+	ladder[entry_name] = {
+		"elo": DEFAULT_ELO, "wins": 0, "losses": 0, "draws": 0,
+		"parent": null, "generation": 0, "dynasty": entry_name,
+	}
+	var declared := parent_name.strip_edges()
+	if declared.is_empty():
 		return
-	ladder[entry_name] = {"elo": DEFAULT_ELO, "wins": 0, "losses": 0, "draws": 0}
+	if declared == entry_name:
+		push_warning("MatchRunner._register: \"%s\" declares itself as its own parent — registered under the founder law" % entry_name)
+		return
+	if not ladder.has(declared):
+		push_warning("MatchRunner._register: \"%s\" declares parent \"%s\" but the parent is not on the ladder — registered under the founder law (dynasty = own name, generation 0)" % [
+			entry_name, declared])
+		return
+	var parent_entry: Dictionary = ladder[declared]
+	ladder[entry_name]["parent"] = declared
+	ladder[entry_name]["generation"] = int(parent_entry.get("generation", 0)) + 1
+	ladder[entry_name]["dynasty"] = str(parent_entry.get("dynasty", declared))

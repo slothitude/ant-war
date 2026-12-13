@@ -108,6 +108,7 @@ func _run_instrumented(p_seed: int, ticks_max: int) -> Dictionary:
 	var first_death: int = -1
 	var launch_ticks: Array[int] = []   # every fresh raid launch tick (both AIs)
 	var guard_held: Array[bool] = []    # parallel: a home guard stayed at launch
+	var queenless_launches: Array[bool] = []  # parallel: launch targeted a QUEENLESS husk (mop-up law)
 	var prev_raid := {int(col_a.colony_id): false, int(col_b.colony_id): false}
 	var deposits_900 := {int(col_a.colony_id): -1.0, int(col_b.colony_id): -1.0}
 	var tick := 0
@@ -140,6 +141,9 @@ func _run_instrumented(p_seed: int, ticks_max: int) -> Dictionary:
 							guard += 1
 				launch_ticks.append(tick)
 				guard_held.append(guard >= 1 and squad >= 1)
+				var target_colony = sim.colonies.get(int(ai.raid_target_colony_id), null)
+				var qless: bool = target_colony == null or target_colony.queen == null 						or not target_colony.queen.alive
+				queenless_launches.append(qless)
 			prev_raid[cid] = ai.raid_active
 		if first_death < 0 and not death_ticks.is_empty():
 			first_death = int(death_ticks[0]["tick"])
@@ -164,6 +168,7 @@ func _run_instrumented(p_seed: int, ticks_max: int) -> Dictionary:
 		"first_death": first_death,
 		"launch_ticks": launch_ticks,
 		"guard_held": guard_held,
+		"queenless_launches": queenless_launches,
 		"deposits_900": deposits_900,
 		"verdict_tick": verdict_tick,
 		"verdict_col": verdict_col,
@@ -255,13 +260,20 @@ func test_first_raid_holds_home_guard() -> void:
 	assert_true(bool(guard_held[0]),
 		"test_guard_first_raid_left_a_guard_home",
 		"launches=" + str(launches) + " guard_held=" + str(guard_held))
+	# The guard pin covers RAIDS. Mop-up launches (queenless husk target)
+	# march everyone BY DESIGN - exempted since the mop-up law exists.
+	var qless: Array = m["queenless_launches"]
 	var all_held := true
+	var raids_seen := 0
 	for i in range(launches.size()):
+		if i >= qless.size() or bool(qless[i]):
+			continue
+		raids_seen += 1
 		if not bool(guard_held[i]):
 			all_held = false
 	assert_true(all_held,
-		"test_guard_every_launch_held_a_guard",
-		"guard_held=" + str(guard_held))
+		"test_guard_every_raid_held_a_guard",
+		"raids=%d guard_held=" % raids_seen + str(guard_held))
 	_free_sim(m)
 
 # --- 3. THE QUEEN LAST STAND: a breach pounces the guard on the intruder --

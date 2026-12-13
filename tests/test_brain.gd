@@ -135,6 +135,16 @@ func test_from_json_file_round_trip() -> void:
 	assert_true(brain.weights[0].size() == 2 and brain.weights[0][0].size() == 2,
 		"test_load_weight_shape_l0")
 	assert_true(brain.biases[1].size() == 2, "test_load_bias_shape_l1")
+	# LINEAGE (spec sec 14): the sample brain is old-format (no lineage
+	# fields at all) — it must load as a FOUNDER, never gain a phantom
+	# ancestry: no parent, generation 0, dynasty = its own name.
+	assert_true(brain.is_founder(), "test_load_sample_is_founder")
+	assert_equal(brain.parent_name, "", "test_load_sample_parent_empty")
+	assert_equal(brain.generation, 0, "test_load_sample_generation_zero")
+	assert_equal(brain.dynasty, "sample-forager-00", "test_load_sample_dynasty_own_name")
+	assert_equal(brain.lineage(),
+		{"parent": "", "generation": 0, "dynasty": "sample-forager-00"},
+		"test_load_sample_lineage_dict")
 
 # --- 2-7. Malformed files: push_error + null, never a silent stock brain --
 

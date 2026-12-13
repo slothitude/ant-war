@@ -13,6 +13,16 @@ class_name AntBrain
 ##   outputs[] — a subset of the sim's closed-enum candidate names
 ##   weights   — {l0..lN}, row-major [in][out] float matrices
 ##   biases    — {l0..lN}, one float per column
+##   parent     — optional: the parent brain's NAME (spec sec 14 lineage;
+##                absent/"" = founder). Non-empty when present.
+##   generation — optional whole int >= 0 (0 = founder).
+##   dynasty    — optional non-empty string. Founder law: absent -> the
+##                brain's own name. A declared child without one inherits the
+##                parent NAME as its dynasty seed; the ladder (which holds the
+##                parent's entry) is the authority that re-resolves the true
+##                dynasty at registration (MatchRunner._register).
+##   Anything else is ignored — unknown fields never break the v0 loader
+##   (forward-compat law).
 ##
 ## THE SCORING SEAM (spec sec 2): gates build closed-enum candidate dicts
 ## (e.g. Combat.build_threat_candidates -> {IGNORE: 0.0, ENGAGE: 2.4, ...}).
@@ -47,6 +57,13 @@ var output_activation: String = OUTPUT_ACTIVATION
 var outputs: Array[String] = []
 var weights: Array = []  # weights[i]: layers[i] rows of layers[i+1] floats
 var biases: Array = []   # biases[i]: layers[i+1] floats
+
+# LINEAGE (spec sec 14): the ancestry every brain carries, so the evolution
+# of successful minds is readable history, not a scoreboard. Defaults are the
+# founder law: no parent, generation 0, dynasty = the brain's own name.
+var parent_name: String = ""  # "" = founder (no parent declared)
+var generation: int = 0       # 0 = founder; child = parent's generation + 1
+var dynasty: String = ""      # inherited from the parent; own name for founders
 
 
 ## Load + validate a brain_v0 file. push_error + null on any bad file —
@@ -188,6 +205,34 @@ static func from_dict(data: Dictionary) -> AntBrain:
 			bias.append(float(v))
 		bias_layers.append(bias)
 
+	# --- LINEAGE (spec sec 14): optional ancestry fields, all optional -------
+	# founder law when absent; malformed lineage is a rejected brain, never a
+	# silently rewritten one. Unknown fields were never read here, so a newer
+	# brain_v0 file with extra keys still loads (forward-compat law).
+	var parent := ""
+	if data.has("parent") and data.get("parent") != null:
+		var raw_parent: Variant = data.get("parent")
+		if not (raw_parent is String) or (raw_parent as String).strip_edges().is_empty():
+			push_error("AntBrain: \"parent\" must be a non-empty brain name (got %s)" % str(raw_parent))
+			return null
+		parent = raw_parent
+	var gen := 0
+	if data.has("generation") and data.get("generation") != null:
+		var raw_gen: Variant = data.get("generation")
+		var whole := raw_gen is int \
+			or (raw_gen is float and absf(raw_gen - roundf(raw_gen)) < 1e-9)
+		if not whole or int(roundf(float(raw_gen))) < 0:
+			push_error("AntBrain: \"generation\" must be a whole number >= 0 (got %s)" % str(raw_gen))
+			return null
+		gen = int(roundf(float(raw_gen)))
+	var declared_dynasty := ""
+	if data.has("dynasty") and data.get("dynasty") != null:
+		var raw_dynasty: Variant = data.get("dynasty")
+		if not (raw_dynasty is String) or (raw_dynasty as String).strip_edges().is_empty():
+			push_error("AntBrain: \"dynasty\" must be a non-empty dynasty name (got %s)" % str(raw_dynasty))
+			return null
+		declared_dynasty = raw_dynasty
+
 	var brain = load("res://scripts/simulation/ant_brain.gd").new()
 	brain.brain_name = str(data.get("name", ""))
 	brain.role = role
@@ -198,7 +243,32 @@ static func from_dict(data: Dictionary) -> AntBrain:
 	brain.outputs = output_list
 	brain.weights = weight_layers
 	brain.biases = bias_layers
+	# Lineage defaults (THE FOUNDER LAW): no parent -> generation 0 and the
+	# dynasty IS the brain's own name. A declared child without an explicit
+	# dynasty inherits the parent NAME as its dynasty seed (correct whenever
+	# the parent was itself a founder); the ladder, which holds the parent's
+	# actual entry, re-resolves the true dynasty at registration time.
+	brain.parent_name = parent
+	brain.generation = gen
+	if not declared_dynasty.is_empty():
+		brain.dynasty = declared_dynasty
+	elif not parent.is_empty():
+		brain.dynasty = parent
+	else:
+		brain.dynasty = brain.brain_name
 	return brain
+
+
+## LINEAGE (spec sec 14): the ancestry this brain carries, under the same
+## {parent, generation, dynasty} keys a ladder entry uses — the lineage is
+## readable in the same words on the brain, in the file, and on the ladder.
+func lineage() -> Dictionary:
+	return {"parent": parent_name, "generation": generation, "dynasty": dynasty}
+
+
+## A founder declares no parent: its dynasty is its own name, generation 0.
+func is_founder() -> bool:
+	return parent_name.is_empty()
 
 
 ## THE STOCK BRAIN (the identity seam, spec sec 2): today's hand-written

@@ -426,3 +426,35 @@ commits from subdirs without their own repo.
   parking).
 - **Battery**: 24 suites ×2 GREEN (pheromone 108, chem_loop 20, nnscope
   138). Windows + Web rebuilt, smoke 0 errors. Pushed.
+
+## 2026-12-13 (3) — WAR-BALANCE + P-INT + LINEAGE + NURSE + ANT-SERVER integrated
+- **WAR-BALANCE**: the 20s annihilation diagnosed (tick-1 all-in raid
+  coin flip + zombie mop-up) and rebalanced — FORAGE WINDOW (90 s),
+  HOME GUARD probes, SIEGE COMMIT, QUEEN LAST STAND, FIGHTING DEFENSE,
+  PROBE DISCIPLINE, MOP-UP HUNT; nests 52 m apart, seed-parity founders.
+  Matches 3.6–5.9 min, winner variety across seeds. test_match_balance 52.
+- **P-INT**: chem language complete — TOTAL RELAY (sense-min gate gone),
+  the QUEEN'S PERMANENT MAP (60-tick commits, nearest_known), CHEMOTAXIS
+  FORAGE with the killer demo: an unregistered forager FOLLOWS THE
+  SCOUT'S TRAIL to the source (carry 0.8, four round trips; the no-trail
+  control never leaves home). test_pheromone 108, test_chem_loop 20.
+- **LINEAGE**: brain ancestry (parent/generation/dynasty) in brain files
+  + the ladder schema; founders vs inheritance laws; forward-compat.
+  test_lineage 76.
+- **NURSE**: brood care real — workers tend claimed larvae (2×
+  maturation, one nurser per larva, deterministic claims), ColonyAI
+  SEND_NURSE bucket, M4-clean. test_nurse 58.
+- **ANT-SERVER**: the arena door — headless Godot HTTP server (hand-
+  rolled HTTP/1.1 on TCPServer), brain registration, live battles with
+  the war feed + M4-checked order dispatch, fast ladder battles, ELO
+  updates, agent_client proving the full loop over pure HTTP (a live
+  war ran 5.7 min to a referee verdict). test_server 40.
+- **POLISH**: gen-1 cannon turret variant (Blender 5.0 path configured —
+  .blend imports), night mode on N, THE GREY MOUNTAINS SOLVED (they
+  were the sky's ground hemisphere + 18-65 m toon trees, never terrain;
+  trees now 8-18 m, rim softened), ground tile law (uv 0.4 — the
+  "antialiasing" was tile magnification; uv 48 was the shimmer).
+- **FINAL BATTERY**: 25 suites ×2 GREEN (test_ground 33, match_balance 52,
+  server 40, lineage 76, nurse 58, chem_loop 20, chemotaxis 53,
+  queen_map 72, nnscope 138, ranged 42, rig 31, diorama 4426...).
+  Exports: Windows + Web, smoke 0 errors. The jam build is whole.

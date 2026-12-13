@@ -296,6 +296,82 @@ var _dig_progress: Dictionary = {}  # ant_id -> int ticks worked at the face
 func attach_dig_grid(grid) -> void:
 	dig_grid = grid
 
+# --- NURSE (nurse lane): the tended brood is the vault's heartbeat ----------
+# A worker on Task.NURSE walks its colony's brood chamber anchor and tends its
+# claimed larva: each tick within NURSE_REACH books NURSE_ACCEL-fold growth on
+# that larva (a tended larva matures in half the time — design 3.2 life
+# cycle, the organism's vitals: cared-for brood thrives). The claim law is
+# ONE NURSER PER LARVA, recomputed every tick from living state (nearest-
+# unclaimed rule, brood-id tiebreak) — no stale books, full determinism.
+# Colony.tick_brood's lifecycle and the 4-food/window feeding law stay
+# untouched: the acceleration is extra stage-age booked by Brood.tend_tick.
+
+const NURSE_REACH := 1.2   # metres — inside this of the chamber the nurse tends
+const NURSE_ACCEL := 2.0   # growth fold for a tended larva (half the stage time)
+
+var nurse_claims: Dictionary = {}           # ant_id -> Brood (recomputed every tick)
+var brood_chamber_anchors: Dictionary = {}  # colony_id -> Vector3 (registered chamber centers)
+
+## THE BROOD CHAMBER ANCHOR — where the brood lives (the vault's cells). The
+## boot carve plan (world_controller: granary hall, brood chambers at
+## nest_col+2 row 6, deep nursery) carves real chambers into the DigGrid, but
+## NO chamber center is stored on the Colony — the sim's existing brood
+## position law is the nest (matured brood emerges at nest_position). So the
+## anchor is a REGISTERED chamber center when the world boot stores one
+## (register_brood_chamber), else the colony's nest granary door. Larvae are
+## abstract data, so they all tend at this one chamber point; a future lane
+## that gives brood per-cell positions changes only this reader.
+func brood_chamber_anchor(colony) -> Vector3:
+	var stored: Variant = brood_chamber_anchors.get(colony.colony_id, null)
+	if stored is Vector3:
+		return stored
+	return colony.nest_position
+
+## Store a colony's brood-chamber center (world boot seam — the carve plan's
+## chamber, mapped through dig_cell_position). Unregistered colonies keep the
+## nest door.
+func register_brood_chamber(colony_id: int, chamber_center: Vector3) -> void:
+	brood_chamber_anchors[colony_id] = chamber_center
+
+## One tick of the nurse law, BEFORE the ant loop: reset the tended books and
+## recompute the claims. Claims come from OBSERVED state only — living NURSE-
+## task ants, living LARVA-stage brood — so a matured or starved larva, a
+## fallen nurser or a stood-down surplus all resolve with no bookkeeping.
+func _update_nurse_law() -> void:
+	for colony in colonies.values():
+		for b in colony.brood:
+			b.tended = false
+	nurse_claims.clear()  # recomputed from scratch every tick
+	for colony in colonies.values():
+		var larvae: Array = []
+		for b in colony.brood:
+			if b.alive and b.stage == Brood.Stage.LARVA:
+				larvae.append(b)
+		if larvae.is_empty():
+			continue
+		var anchor: Vector3 = brood_chamber_anchor(colony)
+		var claimed: Dictionary = {}  # Brood -> true (one nurser per larva)
+		for ant in ants.values():
+			# sim.ants insertion order == id order: nurses claim in id order.
+			if not ant.is_alive or ant.colony_id != colony.colony_id \
+					or ant.task != AntState.Task.NURSE:
+				continue
+			# Nearest-unclaimed rule. Larvae are abstract at the chamber, so
+			# every larva sits at the anchor distance: the brood-id tiebreak
+			# makes the pick deterministic (lowest id among unclaimed).
+			var best: Variant = null
+			var best_dist: float = INF
+			for b in larvae:
+				if claimed.has(b):
+					continue
+				var d: float = ant.position.distance_to(anchor)
+				if best == null or d < best_dist or (d == best_dist and b.id < best.id):
+					best_dist = d
+					best = b
+			if best != null:
+				nurse_claims[ant.id] = best
+				claimed[best] = true
+
 func _ready() -> void:
 	# Pre-allocate for performance
 	pass
@@ -330,6 +406,10 @@ func _simulation_tick(delta: float) -> void:
 	
 	# Update ants
 	think_counter = (think_counter + 1) % think_stagger
+
+	# THE NURSE LAW (nurse lane): tended books reset + claims recomputed
+	# every tick, from living state only — before any nurse acts on them.
+	_update_nurse_law()
 
 	for ant in ants.values():
 		if not ant.is_alive:
@@ -605,10 +685,39 @@ func _task_defend(ant: AntState, delta: float) -> void:
 				ant.target = patrol_point
 				ant.task = AntState.Task.MOVE
 
+## NURSE (nurse lane): walk the brood chamber anchor, then tend. The claim
+## (one nurser per larva) was resolved this tick by _update_nurse_law; a
+## nurse without one — brood empty, matured out, or every larva already has
+## its nurser — STANDS DOWN to idle (the economy re-tasks the reserve). At
+## the chamber (within NURSE_REACH) the nurse holds position and books the
+## tended growth on its claimed larva; the claim holds while it walks.
 func _task_nurse(ant: AntState, delta: float) -> void:
-	# Placeholder: tend to brood
-	if ant.target is Vector3:
-		_task_move(ant, delta)
+	var colony = colonies.get(ant.colony_id)
+	if colony == null:
+		_nurse_stand_down(ant)
+		return
+	var larva: Variant = nurse_claims.get(ant.id, null)
+	if larva == null:
+		# Unclaimed: no larva left to tend (or all claimed by other nurses).
+		_nurse_stand_down(ant)
+		return
+	var anchor: Vector3 = brood_chamber_anchor(colony)
+	if ant.position.distance_to(anchor) > NURSE_REACH:
+		# March the chamber; the claim holds while walking.
+		_seek_point(ant, anchor, delta, NURSE_REACH * 0.5)
+		return
+	# At the chamber: hold position and tend the claimed larva.
+	ant.velocity = ant.velocity.move_toward(Vector3.ZERO, ant.deceleration * delta)
+	larva.tend_tick(delta, NURSE_ACCEL)
+
+## A nurse off duty: back to idle, orders cleared (the AI economy re-tasks
+## idle workers; a player-ordered nurse that loses its brood ends its order).
+func _nurse_stand_down(ant: AntState) -> void:
+	ant.task = AntState.Task.IDLE
+	ant.behaviour_state = "idle"
+	ant.target = null
+	ant.velocity = Vector3.ZERO
+	emit_signal("ant_task_changed", ant.id, int(AntState.Task.IDLE))
 
 func _task_build(ant: AntState, delta: float) -> void:
 	# Placeholder: construction
@@ -1053,6 +1162,21 @@ func order_defend(ant_id: int, post: Vector3) -> bool:
 		if ant.is_alive:
 			ant.set_task(AntState.Task.DEFEND, post)
 			_count_order("order_defend")
+			return true
+	return false
+
+# --- NURSE ORDER (nurse lane): public API (M4 law: counted, audit-able) ------
+
+## Assign the NURSE order: the ant walks its colony's brood chamber anchor and
+## tends its claimed larva (the claim law lives in _update_nurse_law; one
+## nurser per larva). The AI economy assigns nurses through HERE — never a
+## direct ant-field write. A nurse whose brood runs out stands down itself.
+func order_nurse(ant_id: int) -> bool:
+	if ants.has(ant_id):
+		var ant = ants[ant_id]
+		if ant.is_alive:
+			ant.set_task(AntState.Task.NURSE)
+			_count_order("order_nurse")
 			return true
 	return false
 

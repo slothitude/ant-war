@@ -32,6 +32,7 @@ enum EconomyDecision {
 	HOLD = 0,            # floor: workforce stays as it is
 	FORAGE_MORE = 1,     # idle reserves sent to the nearest usable sources
 	RECALL_FORAGER = 2,  # too many foragers: surplus comes home as reserve
+	SEND_NURSE = 3,      # brood needs nurses: idle reserves tend the larvae
 }
 
 enum ProductionDecision {
@@ -55,6 +56,7 @@ const DECISION_NAMES: Dictionary = {
 	EconomyDecision.HOLD: "economy.hold",
 	EconomyDecision.FORAGE_MORE: "economy.forage_more",
 	EconomyDecision.RECALL_FORAGER: "economy.recall_forager",
+	EconomyDecision.SEND_NURSE: "economy.send_nurse",
 	ProductionDecision.KEEP: "production.keep",
 	ProductionDecision.REQUEST_WORKER: "production.request_worker",
 	ProductionDecision.REQUEST_SOLDIER: "production.request_soldier",
@@ -73,6 +75,7 @@ const ALLOWED_APIS: Array[String] = [
 	"order_attack_move",
 	"order_defend",
 	"order_attack",
+	"order_nurse",
 	"request_caste",
 ]
 
@@ -305,6 +308,8 @@ func _act(api: String, ant_id: int, detail: Dictionary) -> bool:
 			ok = sim.order_defend(ant_id, detail["position"])
 		"order_attack":
 			ok = sim.order_attack(ant_id, detail["target_id"])
+		"order_nurse":
+			ok = sim.order_nurse(ant_id)
 		"request_caste":
 			colony.request_caste(detail["caste"])  # the player's laying choice
 			ok = true
@@ -356,6 +361,16 @@ func _decide(bucket: int, candidates: Dictionary, floor_decision: int) -> int:
 
 # --- ECONOMY bucket -----------------------------------------------------------
 
+## THE NURSE ASSIGNMENT (nurse lane, design 3.2 life cycle): caring brood is
+## the base's heartbeat — the vault is a living organism and the larvae are
+## its growing cells. When the colony holds LIVING LARVAE and idle workers,
+## the economy bucket sends up to NURSE_MAX nurses (one nurser per larva —
+## the claim law itself lives in AntSimulation._update_nurse_law). Nurses
+## come from the IDLE reserve only: foragers and combat-tasked workers are
+## never pulled off duty. Surplus stands down at the sim (an unclaimed nurse
+## has no larva to tend) and the workforce returns to forage/idle as before.
+const NURSE_MAX: int = 4
+
 ## Keep ~forage_fraction of the workers foraging; the rest idle at the nest as
 ## the defense reserve. Workers on duty (DEFEND/ATTACK, or carrying an alarm)
 ## are never re-tasked here — the combat layer owns them until it is over.
@@ -364,9 +379,12 @@ func _run_economy() -> void:
 	var forage_target: int = int(floor(float(workers.size()) * float(preset()["forage_fraction"])))
 	var foragers: Array = []
 	var idle_workers: Array = []
+	var nurses_on_duty: int = 0
 	for w in workers:
 		if w.task == AntState.Task.FORAGE:
 			foragers.append(w)
+		elif w.task == AntState.Task.NURSE:
+			nurses_on_duty += 1
 		elif w.task == AntState.Task.IDLE and not w.alarmed:
 			idle_workers.append(w)
 	var gap: int = forage_target - foragers.size()
@@ -375,6 +393,13 @@ func _run_economy() -> void:
 		candidates[EconomyDecision.FORAGE_MORE] = 1.0 + float(mini(gap, idle_workers.size()))
 	if gap < 0 and not foragers.is_empty():
 		candidates[EconomyDecision.RECALL_FORAGER] = 1.0 + float(-gap)
+	# THE NURSE CANDIDATE: larvae wanting care, bounded by NURSE_MAX, short of
+	# nurses already on duty, and only while an idle reserve exists to send.
+	var larvae: Array = _living_larvae()
+	var nurses_needed: int = mini(larvae.size(), NURSE_MAX)
+	var nurse_shortfall: int = nurses_needed - nurses_on_duty
+	if nurse_shortfall > 0 and not idle_workers.is_empty():
+		candidates[EconomyDecision.SEND_NURSE] = 1.0 + float(mini(nurse_shortfall, idle_workers.size()))
 	var decision: int = _decide(Bucket.ECONOMY, candidates, EconomyDecision.HOLD)
 	match decision:
 		EconomyDecision.FORAGE_MORE:
@@ -385,8 +410,20 @@ func _run_economy() -> void:
 			var want_back: int = mini(-gap, foragers.size())
 			for i in range(want_back):
 				_act("order_move", foragers[i].id, {"position": colony.nest_position, "reason": "reserve"})
+		EconomyDecision.SEND_NURSE:
+			var want: int = mini(nurse_shortfall, idle_workers.size())
+			for i in range(want):
+				_act("order_nurse", idle_workers[i].id, {"role": "nurse", "reason": "brood"})
 		_:
 			pass  # HOLD: sub-floor — the workforce stays as it is
+
+## The colony's living larvae (observed state): the brood the nurse law tends.
+func _living_larvae() -> Array:
+	var result: Array = []
+	for b in colony.brood:
+		if b.alive and b.stage == Brood.Stage.LARVA:
+			result.append(b)
+	return result
 
 # --- PRODUCTION bucket --------------------------------------------------------
 
